@@ -201,6 +201,16 @@ mkdir -p "$logs_dir"
 log="$logs_dir/cs2-$(date +%Y%m%d-%H%M%S).log"
 say "log at $log"
 
+# The engine starts its console log again at every start (-condebug). The one
+# the last session left is kept beside the launcher's logs, named by when that
+# session ended: what the game said in a match is otherwise gone by the time
+# anybody asks.
+console="$overlay_dir/game/csgo/console.log"
+if [ -f "$console" ]; then
+    kept="$logs_dir/console-$(stat -f %Sm -t %Y%m%d-%H%M%S "$console").log"
+    [ -e "$kept" ] || cp -p "$console" "$kept" 2> /dev/null || true
+fi
+
 # The ${name[@]+...} form keeps an empty array from tripping `set -u` in bash 3.2.
 exec "$host_bin" run \
     --game-dir "$game_dir" \

@@ -81,7 +81,7 @@ It can be stopped and run again; it skips what is already done. In order, it:
            sniper/              the C++ runtime
            baselines/           the integrity baseline
            first-launch         marks that the first launch has happened
-  logs/    one log per session
+  logs/    one log per session, and the game's console log of the session before
 ```
 
 The game's settings and saved configuration are where Steam keeps them for the
@@ -261,4 +261,5 @@ glibc source. Two things outside it are left: the game's own settings in Steam's
   it is drawn. They fade as you play.
 - **To report a problem**, attach the session's log from `~/cs2-metal/logs/`, taken
   with `CS2METAL_SDL_TRACE=1 CS2METAL_VULKAN_TRACE=1` if it concerns input, sound,
-  or frame pacing.
+  or frame pacing. The game's own console log of a session is kept there too, as
+  `console-<when it ended>.log`, at the start of the next one.
