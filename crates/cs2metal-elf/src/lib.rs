@@ -33,7 +33,7 @@ use serde::Serialize;
 pub use eh_frame::{FunctionRange, unwind_ranges};
 pub use error::{Error, Result};
 pub use parse::parse;
-pub use sections::{SectionRange, executable_sections};
+pub use sections::{SectionRange, executable_sections, section_names};
 
 /// The `e_type` of an object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -146,6 +146,10 @@ pub struct DynamicSymbol {
     pub value: u64,
     pub size: u64,
     pub version: Option<SymbolVersion>,
+    /// `st_shndx`: the index of the section the symbol is defined in, whose name
+    /// [`section_names`] gives. Not serialized: reports do not name sections.
+    #[serde(skip)]
+    pub section: u16,
 }
 
 impl DynamicSymbol {

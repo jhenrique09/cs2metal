@@ -225,3 +225,98 @@ fn vulkan_compare_crosses_the_renderer_with_driver_reports() {
         .expect("run");
     assert_eq!(missing.status.code(), Some(1));
 }
+
+#[test]
+fn shims_are_written_from_the_games_sdl_and_the_steam_client() {
+    use cs2metal_shimgen::{Kind, testing};
+    let dir = tempfile::tempdir().expect("temp dir");
+    let bin = dir.path().join("game/game/bin/linuxsteamrt64");
+    fs::create_dir_all(&bin).expect("mkdir");
+    // Any ELF object with SDL_ functions in .text stands for the game's SDL.
+    let sdl = cs2metal_shimgen::write(
+        Kind::Vulkan,
+        &[
+            "SDL_Quit".to_owned(),
+            "SDL_Init".to_owned(),
+            "other".to_owned(),
+        ],
+    )
+    .expect("an SDL");
+    fs::write(bin.join("libSDL3.so.0"), sdl).expect("write");
+    let client = dir.path().join("steamclient.dylib");
+    let thin = testing::thin(testing::X86_64, &[("_Steam_Init", testing::EXTERNAL, 1)]);
+    fs::write(&client, testing::fat(&[(testing::X86_64, thin)])).expect("write");
+
+    let out = dir.path().join("shims");
+    let run = cs2metal()
+        .arg("shims")
+        .arg("--game-dir")
+        .arg(dir.path().join("game"))
+        .arg("--steamclient")
+        .arg(&client)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .expect("run");
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let exports = |name: &str| {
+        let bytes = fs::read(out.join(name)).expect("a shim");
+        let elf = cs2metal_elf::parse(&bytes).expect("parses");
+        elf.exports().map(|s| s.name.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(exports("libSDL3.so.0"), ["SDL_Init", "SDL_Quit"]);
+    assert_eq!(
+        exports("steamclient.so"),
+        [
+            "Steam_Init",
+            "Steam_IsKnownInterface",
+            "Steam_NotifyMissingInterface",
+            "Breakpad_SteamSendMiniDump"
+        ]
+    );
+    assert_eq!(exports("libvulkan.so.1").len(), 7);
+    assert!(!out.join("libSDL3.so.0.new").exists());
+
+    // Without the game's SDL there is nothing to write.
+    let run = cs2metal()
+        .args(["shims", "--game-dir"])
+        .arg(dir.path())
+        .arg("--steamclient")
+        .arg(&client)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .expect("run");
+    assert!(!run.status.success());
+}
+
+#[test]
+fn run_takes_the_shims_from_a_directory_of_their_own() {
+    let out = cs2metal().args(["run", "--help"]).output().expect("run");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--shims-dir <SHIMS_DIR>"), "{text}");
+}
+
+#[test]
+fn cs2metal_log_takes_the_output() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let lib = dir.path().join("libfoo.so");
+    fs::write(&lib, ElfBuilder::shared_object("libfoo.so").build()).expect("write");
+    let log = dir.path().join("host.log");
+    fs::write(&log, "earlier\n").expect("write");
+    let out = cs2metal()
+        .arg("inspect")
+        .arg(&lib)
+        .env("CS2METAL_LOG", &log)
+        .output()
+        .expect("run");
+    assert!(out.status.success());
+    assert!(out.stdout.is_empty() && out.stderr.is_empty());
+    let text = fs::read_to_string(&log).expect("the log");
+    assert!(text.starts_with("earlier\n"), "{text}");
+    assert!(text.contains("soname:      libfoo.so"), "{text}");
+}

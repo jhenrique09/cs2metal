@@ -79,8 +79,28 @@ enum Command {
         /// a sibling directory named after it with `.overlay`.
         #[arg(long)]
         overlay_dir: Option<PathBuf>,
+        /// The shims `cs2metal shims` wrote; by default `shims/` in the glibc's
+        /// directory.
+        #[arg(long)]
+        shims_dir: Option<PathBuf>,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
+    },
+    /// Write the guest's shim libraries for the game's SDL, the Vulkan loader, and
+    /// the Steam client library, from the functions the game's SDL and the macOS
+    /// Steam client library export. No compiler is needed; run it again after an
+    /// update of the game or of Steam.
+    Shims {
+        /// The installation (the directory that holds `game/`).
+        #[arg(long)]
+        game_dir: PathBuf,
+        /// The macOS Steam client library; by default the one the Steam bridge
+        /// loads (`CS2METAL_STEAMCLIENT`, else Steam for macOS's own).
+        #[arg(long)]
+        steamclient: Option<PathBuf>,
+        /// Where the shims go, made if missing.
+        #[arg(long)]
+        out: PathBuf,
     },
     /// Run a Linux program under the rebuilt glibc of tools/guest-glibc.sh, with its
     /// system calls answered by the host. Only in an x86-64 build of cs2metal.
@@ -229,6 +249,14 @@ enum BaselineAction {
 }
 
 fn main() -> ExitCode {
+    // A host that LaunchServices starts has nowhere to write: CS2METAL_LOG names
+    // a file for its output.
+    if let Some(path) = std::env::var_os("CS2METAL_LOG") {
+        let path = PathBuf::from(path);
+        if let Err(e) = cs2metal_linux::redirect_output(&path) {
+            eprintln!("cs2metal: {}: {e}", path.display());
+        }
+    }
     match run(Cli::parse()) {
         Ok(code) => code,
         Err(message) => {
@@ -283,15 +311,24 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             glibc,
             baseline,
             overlay_dir,
+            shims_dir,
             args,
         } => run_game(
             &game_dir,
             &runtime_dir,
             &glibc,
             &baseline,
-            overlay_dir,
+            Dirs {
+                overlay: overlay_dir,
+                shims: shims_dir,
+            },
             args,
         ),
+        Command::Shims {
+            game_dir,
+            steamclient,
+            out,
+        } => shims(&game_dir, steamclient, &out),
         Command::Exec {
             glibc,
             library_path,
@@ -317,6 +354,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 args,
                 env,
                 overlay: None,
+                shims: None,
             };
             match cs2metal_linux::exec(&launch) {
                 Ok(never) => match never {},
@@ -384,12 +422,18 @@ fn verify_installation(game_dir: &Path, baseline: &Path) -> Result<bool, String>
 /// `cs2metal run`: the installation verified, then the engine started as cs2.sh
 /// would start it on Linux: from `game/`, with `bin/linuxsteamrt64` on the library
 /// path, on the Steam Linux Runtime's libraries.
+/// Where `run` puts what is not in the installation.
+struct Dirs {
+    overlay: Option<PathBuf>,
+    shims: Option<PathBuf>,
+}
+
 fn run_game(
     game_dir: &Path,
     runtime_dir: &Path,
     glibc: &Path,
     baseline: &Path,
-    overlay_dir: Option<PathBuf>,
+    dirs: Dirs,
     args: Vec<String>,
 ) -> Result<ExitCode, String> {
     if !verify_installation(game_dir, baseline)? {
@@ -417,7 +461,8 @@ fn run_game(
         format!("LD_LIBRARY_PATH={}", bin.display()),
     ];
     let installation = absolute(game_dir)?;
-    let upper = match overlay_dir {
+    let shims = dirs.shims.as_deref().map(absolute).transpose()?;
+    let upper = match dirs.overlay {
         Some(d) => absolute(&d)?,
         None => {
             let mut name = installation.file_name().unwrap_or_default().to_owned();
@@ -438,12 +483,50 @@ fn run_game(
             installation,
             upper,
         }),
+        shims,
     };
     eprintln!("cs2metal: starting {}", launch.program.display());
     match cs2metal_linux::exec(&launch) {
         Ok(never) => match never {},
         Err(e) => Err(e.to_string()),
     }
+}
+
+/// `cs2metal shims`: the three shims, each written beside its place and renamed
+/// over it, so that a running game keeps the one it loaded.
+fn shims(game_dir: &Path, steamclient: Option<PathBuf>, out: &Path) -> Result<ExitCode, String> {
+    use cs2metal_shimgen::Kind;
+    let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+    let sdl = game_dir.join("game/bin/linuxsteamrt64/libSDL3.so.0");
+    let sdl_names =
+        cs2metal_shimgen::sdl_names(&read(&sdl)?).map_err(|e| format!("{}: {e}", sdl.display()))?;
+    let client =
+        steamclient.unwrap_or_else(|| PathBuf::from(cs2metal_linux::steam_client_library()));
+    let steam_names = cs2metal_shimgen::steam_names(&read(&client)?)
+        .map_err(|e| format!("{}: {e}", client.display()))?;
+    let vulkan_names: Vec<String> = cs2metal_shimgen::VULKAN_NAMES
+        .iter()
+        .map(|n| (*n).to_owned())
+        .collect();
+    fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    for (kind, names) in [
+        (Kind::Steam, &steam_names),
+        (Kind::Sdl, &sdl_names),
+        (Kind::Vulkan, &vulkan_names),
+    ] {
+        let bytes =
+            cs2metal_shimgen::write(kind, names).map_err(|e| format!("{}: {e}", kind.soname()))?;
+        let path = out.join(kind.soname());
+        let new = out.join(format!("{}.new", kind.soname()));
+        fs::write(&new, bytes).map_err(|e| format!("{}: {e}", new.display()))?;
+        fs::rename(&new, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+        eprintln!(
+            "cs2metal: {} with {} functions",
+            path.display(),
+            names.len()
+        );
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn gigabytes(bytes: u64) -> f64 {

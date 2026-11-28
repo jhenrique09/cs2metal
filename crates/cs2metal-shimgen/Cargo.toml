@@ -1,0 +1,22 @@
+[package]
+name = "cs2metal-shimgen"
+description = "Writes the guest's shim libraries, without a compiler, for the libraries the owner's game and Steam client export"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Exposes `testing`, which builds Mach-O libraries for other crates' tests.
+test-support = []
+
+[dependencies]
+cs2metal-elf.workspace = true
+
+[dev-dependencies]
+iced-x86.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
