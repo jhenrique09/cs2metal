@@ -103,7 +103,7 @@ enum HeadlessSetup {
         model.refreshInstallation()
         model.beginInstall()
         var last = ""
-        let deadline = Date().addingTimeInterval(1800)
+        let deadline = Date().addingTimeInterval(4 * 3600)
         while Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.2))
             let line = InstallStepID.allCases.map { id -> String in
