@@ -467,6 +467,25 @@ struct Start {
 extern "C" fn thread_main(arg: *mut libc::c_void) -> *mut libc::c_void {
     // SAFETY: clone passes a leaked Box<Start>.
     let start = unsafe { Box::from_raw(arg.cast::<Start>()) };
+    if crate::native::available() {
+        TID.with(|t| t.set(start.tid));
+        CLEAR_TID.with(|c| c.set(start.clear_tid));
+        CLONED.with(|c| c.set(true));
+        if start.set_tid != 0 {
+            // SAFETY: CLONE_CHILD_SETTID names a word in guest memory.
+            unsafe { std::ptr::write_volatile(start.set_tid as *mut u32, start.tid) };
+        }
+        // SAFETY: rip, rsp, and tls are where the kernel would resume the new
+        // thread; FEXCore runs it until its exit system call.
+        unsafe { crate::native::run_thread(start.rip, start.rsp, start.tls) };
+        let clear = CLEAR_TID.with(Cell::get);
+        if clear != 0 {
+            // SAFETY: the word glibc gave for the thread id, in guest memory.
+            unsafe { std::ptr::write_volatile(clear as *mut u32, 0) };
+            wake(clear, u64::MAX);
+        }
+        return std::ptr::null_mut();
+    }
     let block = match HostBlock::new(start.tls) {
         Ok(b) => b,
         Err(e) => {
@@ -564,6 +583,10 @@ pub(crate) fn exit_thread(status: u64) -> i64 {
     if !CLONED.with(Cell::get) {
         let _ = std::io::Write::flush(&mut std::io::stdout());
         std::process::exit(status as i32);
+    }
+    if crate::native::available() {
+        crate::native::leave(status);
+        return 0;
     }
     match current_block() {
         // SAFETY: called from this guest thread's own system call, in the host

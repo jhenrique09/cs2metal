@@ -73,12 +73,25 @@ pub(crate) extern "C" fn time(out: u64) -> i64 {
     seconds
 }
 
-/// The symbols of the object and the host functions they jump to.
+/// The symbols of the object and what they jump to: the host functions
+/// themselves under Rosetta 2, which the guest calls directly since they are
+/// neutral; on the native host, a host call entry for each, which FEXCore's
+/// thunk instruction takes to the native function without a system call.
 fn entries() -> [(&'static str, u64); 3] {
+    let to = |f: u64| {
+        if crate::native::available() {
+            crate::hostcall::entry(f)
+        } else {
+            f
+        }
+    };
     [
-        ("__vdso_clock_gettime", clock_gettime as *const () as u64),
-        ("__vdso_gettimeofday", gettimeofday as *const () as u64),
-        ("__vdso_time", time as *const () as u64),
+        (
+            "__vdso_clock_gettime",
+            to(clock_gettime as *const () as u64),
+        ),
+        ("__vdso_gettimeofday", to(gettimeofday as *const () as u64)),
+        ("__vdso_time", to(time as *const () as u64)),
     ]
 }
 
@@ -258,6 +271,13 @@ fn image(entries: &[(&str, u64)]) -> Vec<u8> {
 /// Maps `image` for reading and execution and returns its address; it stays
 /// mapped for the life of the process.
 fn map(image: &[u8]) -> Option<u64> {
+    // The native host's translator only reads guest code, and an arm64 process
+    // may not make memory executable this way.
+    let prot = if crate::native::available() {
+        libc::PROT_READ
+    } else {
+        libc::PROT_READ | libc::PROT_EXEC
+    };
     // SAFETY: a fresh anonymous mapping of the image's length.
     let memory = unsafe {
         libc::mmap(
@@ -276,7 +296,7 @@ fn map(image: &[u8]) -> Option<u64> {
     // protection change, and nothing else knows its address yet.
     let status = unsafe {
         std::ptr::copy_nonoverlapping(image.as_ptr(), memory.cast::<u8>(), image.len());
-        libc::mprotect(memory, image.len(), libc::PROT_READ | libc::PROT_EXEC)
+        libc::mprotect(memory, image.len(), prot)
     };
     (status == 0).then_some(memory as u64)
 }

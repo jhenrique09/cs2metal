@@ -26,6 +26,7 @@ These describe the project as it is and change with it.
 | [Architecture](ARCHITECTURE.md) | Layers, process model, dynamic linking, the transform registry, the bridge, the system call layer, the installation overlay, the substitution table, diagnostics. |
 | [The SDL bridge](SDL_BRIDGE.md) | Window, keyboard, mouse, and sound: how the game's SDL calls reach SDL 3 for macOS, and what differs between the two. |
 | [The Vulkan bridge](VULKAN_BRIDGE.md) | How the renderer's Vulkan calls reach MoltenVK, what the bridge adjusts, and the pacing trace. |
+| [The native arm64 host](NATIVE_HOST.md) | On the `native` branch: the host built for arm64 with FEXCore as its CPU, how each part of the Rosetta host maps to it, guest memory on 16 KiB pages, host calls, and two macOS behaviors a translator must work around. |
 | [Roadmap to the first frame](ROADMAP.md) | The ordered steps from an empty Mac to the game's startup screen, as they were taken: what was installed, built, and probed, in which order. The goal is met; kept as the record of the path. |
 | [Implementation plan](IMPLEMENTATION_PLAN.md) | Milestones M0 to M9, their gates and evidence, safety boundary, risks; what is next. |
 | [Anti-cheat, integrity, and legal policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) | The risk and who accepts it, the rules that never bend, distribution and licensing. |

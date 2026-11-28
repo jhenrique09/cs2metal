@@ -176,6 +176,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cs2metal-fex"
+version = "0.1.0"
+
+[[package]]
 name = "cs2metal-integrity"
 version = "0.1.0"
 dependencies = [
@@ -200,6 +204,7 @@ version = "0.1.0"
 dependencies = [
  "cs2metal-codescan",
  "cs2metal-elf",
+ "cs2metal-fex",
  "cs2metal-loader",
  "libc",
 ]

@@ -1,0 +1,92 @@
+# The native arm64 host
+
+## Status
+
+Current on the `native` branch, as built on 28 November 2026, by the
+[native route decision](NATIVE_ROUTE_DECISION.md). It runs every Linux fixture
+(`apps/cs2metal/tests/exec.rs`) with the same output as on Linux, in an arm64
+process with no Rosetta. The game's bridges (SDL, Vulkan, Steam) are not yet
+ported, so the game itself does not run on it yet.
+
+## What it is
+
+The same `cs2metal` program, built for `aarch64-apple-darwin` with FEXCore linked
+in. `tools/fex-build.sh` builds FEXCore once; `crates/cs2metal-fex` links it, with
+cs2metal's frontend (`native/fex/frontend.cpp`), whenever FEXCore is found in
+`~/cs2-metal/src/fex-native` (or `CS2METAL_FEX_DIR`). Without it the arm64 build
+is as before and refuses to run guest code.
+
+```
+┌ guest: x86-64 Linux code, translated by FEXCore ────────────────────────┐
+│ ld.so and glibc 2.31 (rebuilt) · the program and its libraries          │
+│ call *%fs:0x20 ──▶ stub "syscall; ret"     vDSO ──▶ host call entries   │
+├ host: aarch64-apple-darwin ─────────────────────────────────────────────┤
+│ frontend: one FEXCore thread per guest thread, system calls, host calls,│
+│           alignment watch                                               │
+│ cs2metal-linux: the Linux system call layer, shared with the Rosetta    │
+│           host; guest memory on 16 KiB pages (gmem)                     │
+└ macOS ──────────────────────────────────────────────────────────────────┘
+```
+
+## How each part of the Rosetta host maps here
+
+| Rosetta host | Native host |
+| --- | --- |
+| T-001 rewrites `fs` prefixes to `gs` | Nothing is rewritten: `fs` is a register of the translator, set by `arch_prctl(ARCH_SET_FS)` |
+| The GS bridge and the system call entry | The slot at `fs:0x20` holds a guest stub, `syscall; ret`, in a page of x86 code the frontend writes; FEXCore hands the `syscall` to the frontend, which calls the same `syscall::handle` |
+| `run_guest_thread` and `leave_guest_thread` | `clone` starts a host thread that runs a new FEXCore thread from the child's `rip` and `rsp`; `exit` marks it, and its `rip` goes to a `hlt`, where FEXCore leaves `ExecuteThread` |
+| Modules mapped from their files | `gmem` maps 4 KiB-aligned segments on 16 KiB host pages, copying where they do not line up |
+| The vDSO jumps to neutral host functions | The vDSO jumps to host call entries |
+| Host thunks | Host call entries: `mov r11, id; jmp` to FEXCore's thunk instruction, which calls the native function with the guest's registers in memory |
+
+## Guest memory
+
+The guest maps memory at 4 KiB granularity, the host at 16 KiB. `gmem` keeps the
+guest's view (every mapped 4 KiB page and its protection) in a table of its own:
+
+- A mapping whose address, length, and file offset are 16 KiB-aligned, that shares
+  no host page with another, and that ends inside its file, is a host mapping of
+  the same kind. Anything else is anonymous memory, with the file's bytes read in.
+- A host page's protection is the union of its guest pages', without execute:
+  FEXCore reads guest code, it never runs it.
+- A host page is mapped while one of its guest pages is.
+- Every change to memory that holds or may hold code drops FEXCore's translations
+  of it.
+
+## Host calls
+
+`hostcall::call` moves a call's arguments from the x86-64 System V convention to
+AAPCS64: `rdi`, `rsi`, `rdx`, `rcx`, `r8`, `r9`, and two words of the stack to `x0`
+to `x7`; eight more words of the stack to the host stack; `xmm0` to `xmm7` to `v0`
+to `v7`. Results come back from `x0`, `x1`, `v0`, and `v1`. That serves every
+function whose arguments are scalars and pointers, eight or fewer of each class (or
+more, when each extra one takes eight bytes), and that is not variadic.
+
+## Two things macOS does that a translator must know
+
+Both measured on an M1 Max with macOS 27.2.1, 28 November 2026.
+
+- **No signal for a misaligned ordered access.** An `ldapur`, `ldar`, or `stlur`
+  whose 8 bytes cross a 16-byte boundary does not raise SIGBUS in a native arm64
+  process: the kernel records the alignment fault in the thread's exception state
+  (ESR `0x92000021`) and runs the instruction again, for ever. FEXCore's memory
+  order uses those instructions and rewrites one in place when it faults, which
+  on Linux arrives as SIGBUS. The frontend's alignment watch reads each guest
+  thread's exception state every millisecond (`CS2METAL_ALIGN_WATCH_US`); a thread
+  stuck on such a fault in translated code gets an asynchronous signal, which the
+  kernel does deliver, and its handler lets FEXCore rewrite the access.
+- **Reading a file into its own mapping deadlocks.** `pread` from a file into a
+  page that is a private mapping of the same file never returns, and the process
+  cannot be killed, not even with SIGKILL; it and every later reader of the file
+  hang until the Mac restarts. `gmem` therefore turns such a page into anonymous
+  memory, keeping its bytes, before it reads into it.
+
+## Diagnostics
+
+| Variable or signal | Reports |
+| --- | --- |
+| `CS2METAL_MAPS=1` | Each file mapping, and whether it was copied |
+| `CS2METAL_TRACE=1` | Every system call, as on the Rosetta host |
+| `SIGUSR2` | Where each interrupted guest thread is: its guest `rip`, its registers, and the alignment counters; `CS2METAL_WHERE_CODE=1` adds the host instructions around it |
+| `CS2METAL_FEX_LOG=1` | FEXCore's own messages |
+| `FEX_<OPTION>=value` | Any FEXCore option, as FEX's own frontends take them: `FEX_TSOENABLED=0`, `FEX_MULTIBLOCK=0` |

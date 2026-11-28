@@ -17,9 +17,12 @@ mod fast;
 #[cfg_attr(not(target_arch = "x86_64"), allow(dead_code))]
 mod fault;
 mod fds;
+mod gmem;
+mod hostcall;
 mod ipc;
 mod mmap;
 mod more;
+mod native;
 mod net;
 mod paths;
 mod procfs;
@@ -184,26 +187,51 @@ fn hwcap() -> u64 {
 /// Starts the program and never returns: the guest ends the process with
 /// `exit_group`, whose status becomes this process's.
 pub fn exec(launch: &Launch) -> Result<Infallible, Error> {
-    if !cfg!(target_arch = "x86_64") {
+    let native = native::available();
+    if !cfg!(target_arch = "x86_64") && !native {
         return Err(Error::ForeignHost);
     }
-    let ld_so = Image::map_program(&launch.ld_so, FsRewrite::On)?;
-    let phdr = ld_so
-        .program_headers()
-        .ok_or_else(|| Error::BadPath(launch.ld_so.clone()))?;
+    if native && !native::init() {
+        return Err(Error::ForeignHost);
+    }
+    // ld.so, mapped as the kernel maps a program: (phdr, phnum, entry), and the
+    // image itself, which stays mapped for the life of the process.
+    let (phdr, phnum, entry, ld_image) = if native {
+        let m = native::map_elf(&launch.ld_so)
+            .map_err(|e| Error::Loader(cs2metal_loader::Error::Map(e)))?;
+        (m.phdr, m.phnum, m.entry, None)
+    } else {
+        let ld_so = Image::map_program(&launch.ld_so, FsRewrite::On)?;
+        let phdr = ld_so
+            .program_headers()
+            .ok_or_else(|| Error::BadPath(launch.ld_so.clone()))?;
+        let elf = ld_so.elf();
+        (
+            phdr,
+            elf.segments.len() as u64,
+            ld_so.address(elf.entry),
+            Some(ld_so),
+        )
+    };
 
     // A bootstrap control block: ld.so issues system calls, and reads the stack
     // guard, before it sets up its own thread pointer with arch_prctl.
     let bootstrap = vec![0u64; 512].into_boxed_slice();
     let tp = Box::leak(bootstrap).as_mut_ptr() as u64;
-    let block = HostBlock::new(tp)?;
     // SAFETY: tp is a zeroed, leaked 4 KiB block that lives for the process.
     unsafe {
         std::ptr::write(tp as *mut u64, tp);
         std::ptr::write((tp + 0x10) as *mut u64, tp);
-        attach(tp, &block);
     }
-    syscall::BLOCK.with(|b| *b.borrow_mut() = Some(block));
+    if native {
+        // SAFETY: as above.
+        unsafe { native::attach(tp) };
+    } else {
+        let block = HostBlock::new(tp)?;
+        // SAFETY: as above.
+        unsafe { attach(tp, &block) };
+        syscall::BLOCK.with(|b| *b.borrow_mut() = Some(block));
+    }
     // The shims built with the rebuilt glibc, served at the paths their Linux
     // counterparts are loaded from.
     if let Some(dir) = launch.ld_so.parent() {
@@ -243,8 +271,10 @@ pub fn exec(launch: &Launch) -> Result<Infallible, Error> {
     if let Ok(mut exe) = syscall::EXE.lock() {
         *exe = launch.program.to_string_lossy().into_owned();
     }
-    fault::install();
-    fault::watch_thread();
+    if !native {
+        fault::install();
+        fault::watch_thread();
+    }
     threads::raise_this_thread();
     threads::name_this_thread(b"main");
     syscall::raise_open_files();
@@ -275,8 +305,6 @@ pub fn exec(launch: &Launch) -> Result<Infallible, Error> {
         .map(|e| c_string(e, &launch.program))
         .collect::<Result<Vec<_>, _>>()?;
 
-    let elf = ld_so.elf();
-    let phnum = elf.segments.len() as u64;
     // SAFETY: getuid and friends have no preconditions.
     let (uid, euid, gid, egid) = unsafe {
         (
@@ -295,7 +323,7 @@ pub fn exec(launch: &Launch) -> Result<Infallible, Error> {
         (at::PAGESZ, 4096),
         (at::BASE, 0),
         (at::FLAGS, 0),
-        (at::ENTRY, ld_so.address(elf.entry)),
+        (at::ENTRY, entry),
         (at::UID, u64::from(uid)),
         (at::EUID, u64::from(euid)),
         (at::GID, u64::from(gid)),
@@ -330,9 +358,16 @@ pub fn exec(launch: &Launch) -> Result<Infallible, Error> {
     }
     let top = stack as u64 + STACK_SIZE as u64;
     let sp = initial_stack(top, &argv, &env, &aux);
-    let entry = ld_so.address(elf.entry);
     // ld.so stays mapped for the life of the process.
-    std::mem::forget(ld_so);
+    std::mem::forget(ld_image);
+    if native {
+        // SAFETY: tp's system call slot holds FEXCore's stub, sp is a Linux
+        // initial stack, and entry is ld.so's entry point. The guest ends the
+        // process with exit_group; a return means its main thread left.
+        let status = unsafe { native::run_thread(entry, sp, tp) };
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        std::process::exit(status as i32);
+    }
     // SAFETY: tp is attached to this thread's host block, sp is a Linux initial
     // stack, and entry is ld.so's entry point.
     unsafe { enter_process(tp, entry, sp) }

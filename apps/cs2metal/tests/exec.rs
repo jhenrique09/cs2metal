@@ -1,8 +1,9 @@
 //! Runs the Linux fixtures under `cs2metal exec`, with the rebuilt glibc of
 //! tools/guest-glibc.sh and the C++ runtime of the Steam Linux Runtime, and
 //! compares each with the output it printed natively on Linux
-//! (fixtures/expected). Only an x86-64 build runs guest code.
-#![cfg(target_arch = "x86_64")]
+//! (fixtures/expected). An x86-64 build runs guest code under Rosetta 2; an
+//! arm64 build runs it through FEXCore when it has it, and skips otherwise.
+#![cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -53,6 +54,10 @@ fn run(name: &str, args: &[&str], needs_cxx: bool) {
         .args(args)
         .output()
         .expect("run cs2metal exec");
+    if String::from_utf8_lossy(&out.stderr).contains("guest code runs only in an x86-64 process") {
+        eprintln!("skipped: {name}; this build has no FEXCore");
+        return;
+    }
     let status = out.status.code().expect("an exit status");
     let actual = format!("{}exit: {status}", String::from_utf8_lossy(&out.stdout));
     let expected =

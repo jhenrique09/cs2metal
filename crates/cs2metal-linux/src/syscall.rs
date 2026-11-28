@@ -99,6 +99,22 @@ fn fstat(fd: i64, out: u64) -> i64 {
 fn arch_prctl(code: u64, addr: u64) -> i64 {
     const ARCH_SET_FS: u64 = 0x1002;
     const ARCH_GET_FS: u64 = 0x1003;
+    if crate::native::available() {
+        return match code {
+            ARCH_SET_FS => {
+                crate::native::set_thread_pointer(addr);
+                0
+            }
+            ARCH_GET_FS if addr != 0 => {
+                // SAFETY: the guest passes a pointer to an unsigned long.
+                unsafe {
+                    std::ptr::write_unaligned(addr as *mut u64, crate::native::thread_pointer())
+                };
+                0
+            }
+            _ => EINVAL,
+        };
+    }
     BLOCK.with(|b| {
         let block = b.borrow();
         let Some(block) = block.as_ref() else {
@@ -411,6 +427,11 @@ fn answer(f: &mut SyscallFrame) -> u64 {
             5 => fstat(a0 as i64, a1),
             6 => stat_path(a0, a1, false),
             8 => result(libc::lseek(fd, a1 as libc::off_t, a2 as libc::c_int)),
+            9 if crate::native::available() => {
+                crate::gmem::mmap(a0, a1, a2, a3, f.arg4 as i64, f.arg5)
+            }
+            10 if crate::native::available() => crate::gmem::mprotect(a0, a1, a2),
+            11 if crate::native::available() => crate::gmem::munmap(a0, a1),
             9 => mmap::mmap(a0, a1, a2, a3, f.arg4 as i64, f.arg5),
             10 => result(i64::from(libc::mprotect(
                 a0 as *mut _,

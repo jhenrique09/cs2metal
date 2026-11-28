@@ -1,0 +1,23 @@
+[package]
+name = "cs2metal-fex"
+description = "The native arm64 host's CPU: FEXCore, linked in, behind a small Rust interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+# Calling FEXCore's frontend is foreign code; like the loader, this crate opts
+# out of the workspace's `forbid(unsafe_code)` and requires a SAFETY comment on
+# every block.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(cs2metal_fex)"] }
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"

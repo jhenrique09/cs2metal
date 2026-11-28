@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 cs2metal-codescan = { path = "crates/cs2metal-codescan" }
 cs2metal-elf = { path = "crates/cs2metal-elf" }
+cs2metal-fex = { path = "crates/cs2metal-fex" }
 cs2metal-integrity = { path = "crates/cs2metal-integrity" }
 cs2metal-inventory = { path = "crates/cs2metal-inventory" }
 cs2metal-linux = { path = "crates/cs2metal-linux" }

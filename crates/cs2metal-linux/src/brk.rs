@@ -8,7 +8,12 @@
 use std::sync::Mutex;
 
 const RESERVE: u64 = 1 << 30;
-const PAGE: u64 = 4096;
+/// The host's page: the break is committed in whole host pages.
+const PAGE: u64 = if cfg!(target_arch = "aarch64") {
+    16384
+} else {
+    4096
+};
 
 struct Heap {
     start: u64,

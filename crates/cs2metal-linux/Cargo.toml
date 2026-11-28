@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 cs2metal-codescan.workspace = true
 cs2metal-elf.workspace = true
+cs2metal-fex.workspace = true
 cs2metal-loader.workspace = true
 libc.workspace = true
 
