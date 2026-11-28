@@ -93,7 +93,10 @@ public struct ReleaseChecker: Sendable {
     }
 
     public func latest(includePrereleases: Bool = false) async throws -> Release? {
-        let base = "https://api.github.com/repos/\(repository)/releases"
+        // CS2METAL_RELEASES_API replaces GitHub's address, for testing the updater
+        // against a local server.
+        let base = ProcessInfo.processInfo.environment["CS2METAL_RELEASES_API"]
+            ?? "https://api.github.com/repos/\(repository)/releases"
         if includePrereleases {
             let data = try await Downloader.fetch(URL(string: "\(base)?per_page=10")!, accept: "application/vnd.github+json")
             let releases = try JSONDecoder().decode([Release].self, from: data)

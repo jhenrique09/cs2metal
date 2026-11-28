@@ -29,32 +29,6 @@ public enum SystemCheck {
         return String(cString: buffer)
     }
 
-    /// Whether Rosetta 2 runs x86-64 programs here.
-    public static var rosettaInstalled: Bool {
-        let probe = Process()
-        probe.executableURL = URL(fileURLWithPath: "/usr/bin/arch")
-        probe.arguments = ["-x86_64", "/usr/bin/true"]
-        probe.standardOutput = FileHandle.nullDevice
-        probe.standardError = FileHandle.nullDevice
-        guard (try? probe.run()) != nil else { return false }
-        probe.waitUntilExit()
-        return probe.terminationStatus == 0
-    }
-
-    /// Installs Rosetta 2 with Apple's own tool. macOS asks for an
-    /// administrator's password.
-    public static func installRosetta() async throws {
-        let script = "do shell script \"/usr/sbin/softwareupdate --install-rosetta --agree-to-license\" with administrator privileges"
-        try await Task.detached {
-            var error: NSDictionary?
-            guard let apple = NSAppleScript(source: script) else { return }
-            apple.executeAndReturnError(&error)
-            if let error {
-                throw SetupError.host(error[NSAppleScript.errorMessage] as? String ?? "softwareupdate failed")
-            }
-        }.value
-    }
-
     /// Free space on the volume that holds `url` (or its nearest existing parent).
     public static func freeSpace(at url: URL) -> Int64? {
         var probe = url
@@ -75,10 +49,8 @@ public enum SystemCheck {
     public static func placement(of app: URL = Bundle.main.bundleURL) -> Placement {
         let path = app.path
         if path.contains("/AppTranslocation/") { return .translocated }
-        if path.hasPrefix("/Volumes/") {
-            let values = try? app.resourceValues(forKeys: [.volumeIsReadOnlyKey, .volumeIsInternalKey])
-            if values?.volumeIsReadOnly == true { return .diskImage }
-        }
+        // A disk image mounts read-only, wherever it is mounted.
+        if (try? app.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true { return .diskImage }
         return .installed
     }
 

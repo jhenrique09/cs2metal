@@ -119,6 +119,8 @@ public struct SteamClient: Sendable {
             let detach = Process()
             detach.executableURL = hdiutil
             detach.arguments = ["detach", mount.path, "-force"]
+            detach.standardOutput = FileHandle.nullDevice
+            detach.standardError = FileHandle.nullDevice
             try? detach.run()
             detach.waitUntilExit()
         }
