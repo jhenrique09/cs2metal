@@ -129,5 +129,6 @@ Both measured on an M1 Max with macOS 27.2.1, 28 November 2026.
 | `CS2METAL_TRACE=1` | Every system call, as on the Rosetta host |
 | `CS2METAL_HOSTCALL_TRACE=1` | Every host call: the native function's symbol, its first six arguments, the guest's return address, and the result |
 | `SIGUSR2` | Where each interrupted guest thread is: its guest `rip`, its registers, and the alignment counters; `CS2METAL_WHERE_CODE=1` adds the host instructions around it |
+| `CS2METAL_GUEST_PROFILE=<file>` | Where the guest threads spend their processor time: a sampler stops each running guest thread every millisecond (`CS2METAL_GUEST_PROFILE_US`) and counts the guest `rip` of the block it runs, or the host function outside translated code. The file is rewritten every ten seconds; `tools/guest-profile.py <file> <boot log>` sums it by guest module, given the same boot's log with `CS2METAL_MAPS=1` |
 | `CS2METAL_FEX_LOG=1` | FEXCore's own messages |
 | `FEX_<OPTION>=value` | Any FEXCore option, as FEX's own frontends take them: `FEX_TSOENABLED=0`, `FEX_MULTIBLOCK=0` |

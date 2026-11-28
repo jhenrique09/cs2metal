@@ -33,9 +33,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <algorithm>
 #include <atomic>
+#include <map>
 #include <mutex>
+#include <string>
 #include <vector>
+#include <dlfcn.h>
 #include <pthread.h>
 #include <pthread/qos.h>
 #include <signal.h>
@@ -463,6 +467,88 @@ void on_where(int, siginfo_t *, void *ucv) {
     write(2, line, strlen(line));
 }
 
+// ---- The guest profile ----
+//
+// CS2METAL_GUEST_PROFILE=<file>: where the guest threads spend their processor
+// time, by guest address. A sampler thread stops each running guest thread for
+// a moment, every millisecond (CS2METAL_GUEST_PROFILE_US), and counts where it
+// is: the guest rip of the translated block it runs, or, outside translated
+// code, the host function (the translator itself, a system call, a host call).
+// The counts are written to the file every ten seconds, a line each:
+//   G <thread name> <guest rip, hexadecimal> <samples>
+//   H <thread name> <host image>`<host symbol> <samples>
+// tools/guest-profile.py sums them by guest module.
+
+void *guest_profile(void *arg) {
+    const char *path = (const char *)arg;
+    const char *period = getenv("CS2METAL_GUEST_PROFILE_US");
+    const useconds_t us = period && atoi(period) > 0 ? (useconds_t)atoi(period) : 1000;
+    std::map<std::pair<std::string, uint64_t>, uint64_t> guest, host;
+    std::map<mach_port_t, std::string> names;
+    std::vector<mach_port_t> seen;
+    unsigned rounds = 0;
+    for (;;) {
+        usleep(us);
+        {
+            std::scoped_lock lk(g_threads_lock);
+            seen.clear();
+            for (Thread *t : g_threads) {
+                const mach_port_t port = t->port;
+                if (!port || std::find(seen.begin(), seen.end(), port) != seen.end()) continue;
+                seen.push_back(port);
+                thread_basic_info_data_t info;
+                mach_msg_type_number_t n = THREAD_BASIC_INFO_COUNT;
+                if (thread_info(port, THREAD_BASIC_INFO, (thread_info_t)&info, &n) != KERN_SUCCESS) continue;
+                if (info.run_state != TH_STATE_RUNNING) continue;
+                if (rounds % 1024 == 0 || !names.count(port)) {
+                    char name[64] = "";
+                    pthread_getname_np(t->pthread, name, sizeof name);
+                    for (char *c = name; *c; c++)
+                        if (*c == ' ') *c = '_';
+                    names[port] = name[0] ? name : "unnamed";
+                }
+                // Nothing between the suspension and the resumption may take a
+                // lock the stopped thread can hold: no allocation.
+                if (thread_suspend(port) != KERN_SUCCESS) continue;
+                arm_thread_state64_t ts;
+                n = ARM_THREAD_STATE64_COUNT;
+                const bool got = thread_get_state(port, ARM_THREAD_STATE64, (thread_state_t)&ts, &n) == KERN_SUCCESS;
+                const uint64_t pc = got ? arm_thread_state64_get_pc(ts) : 0;
+                // A guest thread in a callback from native code has more than
+                // one FEXCore thread on its host thread.
+                Thread *in = nullptr;
+                for (Thread *l : g_threads)
+                    if (got && l->port == port && g_ctx->IsAddressInCodeBuffer(l->fex, pc)) in = l;
+                const uint64_t rip = in ? g_ctx->RestoreRIPFromHostPC(in->fex, pc) : 0;
+                thread_resume(port);
+                if (in) guest[{names[port], rip}]++;
+                else if (got) host[{names[port], pc}]++;
+            }
+        }
+        if (++rounds % (10'000'000 / us) != 0) continue;
+        std::string tmp = std::string(path) + ".part";
+        FILE *f = fopen(tmp.c_str(), "w");
+        if (!f) continue;
+        for (const auto &[k, count] : guest)
+            fprintf(f, "G %s %llx %llu\n", k.first.c_str(), (unsigned long long)k.second, (unsigned long long)count);
+        std::map<std::pair<std::string, std::string>, uint64_t> by_symbol;
+        for (const auto &[k, count] : host) {
+            Dl_info di {};
+            std::string where = "?";
+            if (dladdr((void *)k.second, &di) && di.dli_fname) {
+                const char *base = strrchr(di.dli_fname, '/');
+                where = std::string(base ? base + 1 : di.dli_fname) + "`" + (di.dli_sname ? di.dli_sname : "?");
+            }
+            by_symbol[{k.first, where}] += count;
+        }
+        for (const auto &[k, count] : by_symbol)
+            fprintf(f, "H %s %s %llu\n", k.first.c_str(), k.second.c_str(), (unsigned long long)count);
+        fclose(f);
+        rename(tmp.c_str(), path);
+    }
+    return nullptr;
+}
+
 // ---- Calls from native code into guest code ----
 //
 // A native library calls a guest callback through one of 4096 trampolines,
@@ -649,6 +735,11 @@ int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host) {
     pthread_t watch;
     pthread_create(&watch, nullptr, align_watch, nullptr);
     pthread_detach(watch);
+    if (const char *profile = getenv("CS2METAL_GUEST_PROFILE"); profile && *profile) {
+        pthread_t sampler;
+        pthread_create(&sampler, nullptr, guest_profile, (void *)profile);
+        pthread_detach(sampler);
+    }
     struct sigaction where {};
     where.sa_sigaction = on_where;
     where.sa_flags = SA_SIGINFO | SA_RESTART;
