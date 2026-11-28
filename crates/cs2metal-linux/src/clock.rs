@@ -179,14 +179,16 @@ pub(crate) mod timing {
 
     const ASKED: Duration = Duration::from_millis(8);
 
-    /// The least time over 8 ms that `wait`, a wait of 8 ms, took in eight
-    /// tries: the least, because another thread's work can make any one late.
+    /// The least time over 8 ms that `wait`, a wait of 8 ms, took in 24
+    /// tries: the least, because another thread's work, or a moment when macOS
+    /// throttles the process, can make any one late (eight tries were seen
+    /// all late on a loaded machine).
     /// The calling thread is first given the class guest threads run at
     /// (`threads::raise_this_thread`).
     pub(crate) fn least_lateness(mut wait: impl FnMut()) -> Duration {
         super::init();
         crate::threads::raise_this_thread();
-        (0..8)
+        (0..24)
             .map(|_| {
                 let start = Instant::now();
                 wait();
@@ -195,7 +197,7 @@ pub(crate) mod timing {
                 took - ASKED
             })
             .min()
-            .expect("eight tries")
+            .expect("24 tries")
     }
 
     /// Whether macOS ends this process's waits as `Late` models them, which
