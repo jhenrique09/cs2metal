@@ -268,10 +268,9 @@ glibc source. Two things outside it are left: the game's own settings in Steam's
   for AWDL, the link AirDrop and the Continuity features listen on, and the
   game's own summary of the match showed one ping in ten above 75 ms on a 43 ms
   route. The server corrects a player whose commands come late, and that is the
-  pull. A network cable takes the radio out of the path. On Wi-Fi the remedy is
-  to turn AWDL off, by setting AirDrop to "No One" in System Settings or with
-  `sudo ifconfig awdl0 down` before playing (macOS brings it back by itself);
-  neither was tried here yet, so ping again to see whether it worked.
+  pull. Setting AirDrop to "No One" in System Settings ended it here: AWDL went
+  idle, 3 answers in 400 took over 20 ms, and the owner played without the
+  pull. A network cable takes the radio out of the path altogether.
 - **To report a problem**, attach the session's log from `~/cs2-metal/logs/`, taken
   with `CS2METAL_SDL_TRACE=1 CS2METAL_VULKAN_TRACE=1` if it concerns input, sound,
   or frame pacing. The game's own console log of a session is kept there too, as
