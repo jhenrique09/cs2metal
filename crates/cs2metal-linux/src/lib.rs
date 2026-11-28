@@ -62,6 +62,10 @@ pub struct Launch {
     pub env: Vec<String>,
     /// Where the guest's writes into an installation go instead.
     pub overlay: Option<Overlay>,
+    /// The directory of the shims (`cs2metal shims`) served for the game's SDL,
+    /// Vulkan loader, and Steam client library; `None` for `shims/` beside
+    /// `ld_so`.
+    pub shims: Option<PathBuf>,
 }
 
 /// Why a program could not be started.
@@ -234,24 +238,28 @@ pub fn exec(launch: &Launch) -> Result<Infallible, Error> {
         unsafe { attach(tp, &block) };
         syscall::BLOCK.with(|b| *b.borrow_mut() = Some(block));
     }
-    // The shims built with the rebuilt glibc, served at the paths their Linux
-    // counterparts are loaded from.
-    if let Some(dir) = launch.ld_so.parent() {
-        let shim = dir.join("shims/steamclient.so");
+    // The shims, served at the paths their Linux counterparts are loaded from:
+    // those named, else those beside the rebuilt glibc.
+    let shims = launch
+        .shims
+        .clone()
+        .or_else(|| launch.ld_so.parent().map(|d| d.join("shims")));
+    if let Some(dir) = shims {
+        let shim = dir.join("steamclient.so");
         if let (Ok(mut slot), Ok(path)) = (
             steam::SHIM.lock(),
             CString::new(shim.to_string_lossy().as_bytes()),
         ) {
             *slot = Some(path);
         }
-        let shim = dir.join("shims/libSDL3.so.0");
+        let shim = dir.join("libSDL3.so.0");
         if let (Ok(mut slot), Ok(path)) = (
             sdl::SHIM.lock(),
             CString::new(shim.to_string_lossy().as_bytes()),
         ) {
             *slot = Some(path);
         }
-        let shim = dir.join("shims/libvulkan.so.1");
+        let shim = dir.join("libvulkan.so.1");
         if let (Ok(mut slot), Ok(path)) = (
             vulkan::SHIM.lock(),
             CString::new(shim.to_string_lossy().as_bytes()),

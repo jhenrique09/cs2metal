@@ -79,6 +79,10 @@ enum Command {
         /// a sibling directory named after it with `.overlay`.
         #[arg(long)]
         overlay_dir: Option<PathBuf>,
+        /// The shims `cs2metal shims` wrote; by default `shims/` in the glibc's
+        /// directory.
+        #[arg(long)]
+        shims_dir: Option<PathBuf>,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -299,13 +303,17 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             glibc,
             baseline,
             overlay_dir,
+            shims_dir,
             args,
         } => run_game(
             &game_dir,
             &runtime_dir,
             &glibc,
             &baseline,
-            overlay_dir,
+            Dirs {
+                overlay: overlay_dir,
+                shims: shims_dir,
+            },
             args,
         ),
         Command::Shims {
@@ -338,6 +346,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 args,
                 env,
                 overlay: None,
+                shims: None,
             };
             match cs2metal_linux::exec(&launch) {
                 Ok(never) => match never {},
@@ -405,12 +414,18 @@ fn verify_installation(game_dir: &Path, baseline: &Path) -> Result<bool, String>
 /// `cs2metal run`: the installation verified, then the engine started as cs2.sh
 /// would start it on Linux: from `game/`, with `bin/linuxsteamrt64` on the library
 /// path, on the Steam Linux Runtime's libraries.
+/// Where `run` puts what is not in the installation.
+struct Dirs {
+    overlay: Option<PathBuf>,
+    shims: Option<PathBuf>,
+}
+
 fn run_game(
     game_dir: &Path,
     runtime_dir: &Path,
     glibc: &Path,
     baseline: &Path,
-    overlay_dir: Option<PathBuf>,
+    dirs: Dirs,
     args: Vec<String>,
 ) -> Result<ExitCode, String> {
     if !verify_installation(game_dir, baseline)? {
@@ -438,7 +453,8 @@ fn run_game(
         format!("LD_LIBRARY_PATH={}", bin.display()),
     ];
     let installation = absolute(game_dir)?;
-    let upper = match overlay_dir {
+    let shims = dirs.shims.as_deref().map(absolute).transpose()?;
+    let upper = match dirs.overlay {
         Some(d) => absolute(&d)?,
         None => {
             let mut name = installation.file_name().unwrap_or_default().to_owned();
@@ -459,6 +475,7 @@ fn run_game(
             installation,
             upper,
         }),
+        shims,
     };
     eprintln!("cs2metal: starting {}", launch.program.display());
     match cs2metal_linux::exec(&launch) {

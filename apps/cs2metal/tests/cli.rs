@@ -293,3 +293,10 @@ fn shims_are_written_from_the_games_sdl_and_the_steam_client() {
         .expect("run");
     assert!(!run.status.success());
 }
+
+#[test]
+fn run_takes_the_shims_from_a_directory_of_their_own() {
+    let out = cs2metal().args(["run", "--help"]).output().expect("run");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("--shims-dir <SHIMS_DIR>"), "{text}");
+}
