@@ -25,11 +25,15 @@ public struct LaunchOptions: Sendable, Equatable {
     public var online: Bool
     /// More engine arguments, as the person types them.
     public var extraArguments: String
+    /// Steam's overlay renderer, inserted into the host as Steam inserts it
+    /// into a game it starts (Shift-Tab, and the pages the game opens in Steam).
+    public var overlay: Bool
     public var intro: Bool
 
-    public init(online: Bool = true, extraArguments: String = "", intro: Bool = false) {
+    public init(online: Bool = true, extraArguments: String = "", overlay: Bool = true, intro: Bool = false) {
         self.online = online
         self.extraArguments = extraArguments
+        self.overlay = overlay
         self.intro = intro
     }
 }
@@ -47,9 +51,15 @@ public enum GameLauncher {
         environment["VK_DRIVER_FILES"] = bundle.icd.path
         environment["CS2METAL_STEAMCLIENT"] = steam.clientLibrary.path
         if !options.intro { environment["CS2METAL_NO_INTRO"] = "1" }
-        // The Steam overlay was inserted into the Rosetta 2 host only; into the
-        // native host it is untried, so it stays out.
-        environment["CS2METAL_NO_OVERLAY"] = "1"
+        // The overlay renderer is a universal library, so its arm64 half loads
+        // into the native host. It finds its game by these two variables.
+        if options.overlay, FileManager.default.fileExists(atPath: steam.overlayRenderer.path) {
+            environment["DYLD_INSERT_LIBRARIES"] = steam.overlayRenderer.path
+            environment["SteamAppId"] = "\(SteamApp.id)"
+            environment["SteamGameId"] = "\(SteamApp.id)"
+        } else {
+            environment["CS2METAL_NO_OVERLAY"] = "1"
+        }
         let stamp = DateFormatter()
         stamp.locale = Locale(identifier: "en_US_POSIX")
         stamp.dateFormat = "yyyyMMdd-HHmmss"

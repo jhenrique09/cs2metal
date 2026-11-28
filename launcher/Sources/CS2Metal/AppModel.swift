@@ -531,7 +531,7 @@ final class AppModel {
 
             activity = Activity(title: L("activity.starting"))
             let plan = GameLauncher.plan(bundle: bundle, layout: layout, steam: steamPaths, options: LaunchOptions(
-                online: playsOnline, extraArguments: prefs.launchOptions))
+                online: playsOnline, extraArguments: prefs.launchOptions, overlay: prefs.overlay))
             guard bundle.hasHost else { throw SetupError.hostMissing }
             let app = try await GameLauncher.start(plan)
             session = Session(app: app, plan: plan, started: Date())

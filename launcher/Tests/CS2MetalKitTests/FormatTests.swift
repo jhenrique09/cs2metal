@@ -216,11 +216,27 @@ struct LaunchTests {
         #expect(plan.environment["VK_DRIVER_FILES"]?.hasSuffix("Resources/vulkan/icd.d/MoltenVK_icd.json") == true)
         #expect(plan.environment["CS2METAL_LOG"]?.hasPrefix("/Users/user/cs2-metal/logs/cs2-") == true)
         #expect(plan.environment["CS2METAL_NO_INTRO"] == "1")
-        #expect(plan.environment["CS2METAL_NO_OVERLAY"] == "1")
         #expect(plan.environment["DYLD_X"] == nil)
         #expect(plan.environment["VULKAN_SDK"] == nil)
+        // No overlay renderer at that Steam: none inserted.
         #expect(plan.environment["DYLD_INSERT_LIBRARIES"] == nil)
+        #expect(plan.environment["CS2METAL_NO_OVERLAY"] == "1")
         #expect(plan.environment["HOME"] == "/Users/user")
+    }
+
+    @Test func theOverlayIsInsertedWhenSteamHasIt() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let steam = SteamPaths(root: root)
+        try FileManager.default.createDirectory(at: steam.client, withIntermediateDirectories: true)
+        try Data().write(to: steam.overlayRenderer)
+        let on = GameLauncher.plan(bundle: bundle, layout: layout, steam: steam, options: LaunchOptions(), base: [:])
+        #expect(on.environment["DYLD_INSERT_LIBRARIES"] == steam.overlayRenderer.path)
+        #expect(on.environment["SteamAppId"] == "730")
+        #expect(on.environment["CS2METAL_NO_OVERLAY"] == nil)
+        let off = GameLauncher.plan(bundle: bundle, layout: layout, steam: steam, options: LaunchOptions(overlay: false), base: [:])
+        #expect(off.environment["DYLD_INSERT_LIBRARIES"] == nil)
+        #expect(off.environment["CS2METAL_NO_OVERLAY"] == "1")
     }
 
     @Test func anOfflineStartPassesInsecure() {

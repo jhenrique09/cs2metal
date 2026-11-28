@@ -164,6 +164,8 @@
 "settings.mode.offline" = "Offline (bots)";
 "settings.mode.onlineNote" = "Official servers, with Valve Anti-Cheat, at your own risk.";
 "settings.mode.offlineNote" = "Starts with -insecure: bots and community servers without VAC only.";
+"settings.overlay" = "Steam overlay";
+"settings.overlay.detail" = "Shift-Tab in the game, and the pages it opens in Steam.";
 "settings.launchOptions" = "Launch options";
 "settings.launchOptions.detail" = "Passed to the game, as in Steam's launch options.";
 "settings.location" = "Game folder";

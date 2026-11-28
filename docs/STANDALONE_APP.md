@@ -58,8 +58,8 @@ the guest's C library inside the app, the shims in `data/shims`, SDL 3, the
 Vulkan loader, and MoltenVK from the app's `Frameworks` (`CS2METAL_SDL3`,
 `CS2METAL_VULKAN_LOADER`, `VK_DRIVER_FILES`), and online unless offline is
 chosen. The app carries one host, the native arm64 one, and offers no other
-([decision](NATIVE_APP_DECISION.md)); the Steam overlay stays out of it until
-it is tried there. Before the first online start the app says what online play
+([decision](NATIVE_APP_DECISION.md)), with the Steam overlay inserted as Steam
+inserts it (its renderer is universal; a setting turns it off). Before the first online start the app says what online play
 risks, as the [policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) does, and offers
 offline instead.
 

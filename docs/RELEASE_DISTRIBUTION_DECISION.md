@@ -8,7 +8,9 @@ up the game, updates itself from those releases, and starts the game
 ([the app](STANDALONE_APP.md)). It changes the distribution section of the
 [policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md), and closes two rows of
 [future work](FUTURE_WORK.md): the signed, self-contained bundle and the
-guest's C library as a release download.
+guest's C library as a release download. Asked again the same day, the
+owner confirmed in so many words that the app may carry and distribute
+glibc, SDL, and MoltenVK.
 
 ## Context
 

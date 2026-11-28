@@ -26,8 +26,9 @@ and without the Steam overlay.
    [decision](ONLINE_DEFAULT_DECISION.md), and the app says what it risks
    before the first online start. The owner already plays online on the
    native host.
-3. The Steam overlay is not inserted into the native host until it has been
-   tried there.
+3. The Steam overlay is inserted into the native host, as it was into the
+   Rosetta host: its renderer is a universal library. The owner turned it on
+   the same day and will try it; a setting turns it off.
 
 ## Consequences
 
@@ -36,5 +37,5 @@ and without the Steam overlay.
 - Automated contributors still start the game only with `-insecure`; whether
   the native host behaves online as the Rosetta host did is for the owner to
   see.
-- The Steam overlay (Shift-Tab, the pages the game opens in Steam) is missing
-  in the app until it is tried and turned on.
+- Whether the Steam overlay works in the native host is for the owner to see
+  (`run.sh -native` still leaves it out).

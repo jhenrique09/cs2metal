@@ -45,6 +45,7 @@ struct SettingsView: View {
                         Text(prefs.online ? L("settings.mode.onlineNote") : L("settings.mode.offlineNote"))
                             .font(.system(size: 11.5)).foregroundStyle(Theme.tertiary)
                             .fixedSize(horizontal: false, vertical: true)
+                        OptionToggle(isOn: $prefs.overlay, title: L("settings.overlay"), detail: L("settings.overlay.detail"))
                         VStack(alignment: .leading, spacing: 6) {
                             Text(L("settings.launchOptions")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
                             TextField("+fps_max 0", text: $prefs.launchOptions)

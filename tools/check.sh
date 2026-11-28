@@ -48,7 +48,9 @@ fi
 # Xcode command line tools.
 if command -v swift > /dev/null; then
     echo "==> launcher tests (swift test)"
-    (cd launcher && swift test)
+    # Once more on failure: with the command line tools, the Testing macro
+    # plugin sometimes fails to load and the next run builds.
+    (cd launcher && { swift test || swift test; })
 fi
 
 echo "==> all checks passed"
