@@ -44,4 +44,11 @@ if [[ -f Cargo.toml ]]; then
     cargo test -p cs2metal --target x86_64-apple-darwin --locked --test exec
 fi
 
+# The app's library and its string tables (launcher/). Swift comes with the
+# Xcode command line tools.
+if command -v swift > /dev/null; then
+    echo "==> launcher tests (swift test)"
+    (cd launcher && swift test --quiet)
+fi
+
 echo "==> all checks passed"

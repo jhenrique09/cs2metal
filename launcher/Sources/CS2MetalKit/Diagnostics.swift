@@ -1,0 +1,57 @@
+import Foundation
+
+/// A plain-text report of what the app sees on this Mac, for bug reports:
+/// `CS2Metal --diagnose`. It changes nothing; the only network requests are
+/// steamcmd's anonymous question for the offered build and GitHub's releases.
+public enum Diagnostics {
+    public static func report(bundle: BundledFiles, layout: Layout, steam: SteamPaths, repository: String?) async -> String {
+        var lines: [String] = []
+        func add(_ key: String, _ value: String) { lines.append(key.padding(toLength: 22, withPad: " ", startingAt: 0) + value) }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        func tidy(_ url: URL) -> String { url.path.replacingOccurrences(of: home, with: "~") }
+
+        add("CS2 Metal", "\(AppVersion.current) (\(AppVersion.commit ?? "no commit"))")
+        add("Mac", "\(SystemCheck.chip), macOS \(SystemCheck.systemVersion), Apple silicon: \(SystemCheck.isAppleSilicon)")
+        add("Rosetta 2", SystemCheck.rosettaInstalled ? "installed" : "not installed")
+        add("App location", "\(SystemCheck.placement(of: bundle.contents.deletingLastPathComponent()))")
+        add("Engines carried", bundle.engines.map(\.rawValue).joined(separator: ", "))
+        add("Data folder", tidy(layout.home))
+        if let free = SystemCheck.freeSpace(at: layout.home) { add("Free there", ByteFormat.string(free)) }
+
+        let installation = Installation(layout: layout)
+        add("steamcmd", installation.steamcmd ? "installed" : "missing")
+        add("Game", installation.game ? "build \(installation.build ?? "?")" : "missing")
+        add("Runtime", installation.runtime ? "installed" : "missing")
+        add("Baseline", installation.baseline ? "recorded" : "missing")
+        add("Video preset", FileManager.default.fileExists(atPath: layout.firstLaunch.path) ? "applied" : "not yet")
+
+        let client = SteamClient(paths: steam)
+        add("Steam", "\(client.status), running: \(client.isRunning), connection: \(client.connection)")
+        add("Steam accounts", "\(SteamShortcuts.accountDirectories(steam.userdata).count)")
+        add("In Steam library", "\(SteamShortcuts.isListed(userdata: steam.userdata, exe: bundle.contents.deletingLastPathComponent().path))")
+
+        if installation.steamcmd {
+            let offered = try? await SteamCMD(directory: layout.steamcmd).offeredBuild()
+            add("Offered build", offered ?? "could not ask")
+        }
+        if let ids = await GameLauncher.deviceIDs(bundle: bundle) {
+            add("GPU ids (Vulkan)", "vendor \(ids.vendor), device \(ids.device)")
+        } else {
+            add("GPU ids (Vulkan)", "vulkaninfo gave none")
+        }
+        if let repository {
+            do {
+                let latest = try await ReleaseChecker(repository: repository).latest()
+                add("Newest release", latest.map { "\($0.tagName) (\(repository))" } ?? "none")
+            } catch {
+                add("Newest release", "could not ask \(repository): \(error.localizedDescription)")
+            }
+        } else {
+            add("Newest release", "no repository in this build")
+        }
+        let logs = (try? FileManager.default.contentsOfDirectory(atPath: layout.logs.path))?
+            .filter { $0.hasPrefix("cs2-") }.sorted().last
+        add("Last log", logs.map { tidy(layout.logs.appendingPathComponent($0)) } ?? "none")
+        return lines.joined(separator: "\n")
+    }
+}

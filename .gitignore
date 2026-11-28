@@ -29,3 +29,8 @@ __pycache__/
 .DS_Store
 .idea/
 .vscode/
+
+# The app: Swift build output and packaged releases (tools/package-app.sh).
+/launcher/.build/
+/launcher/.swiftpm/
+/dist/

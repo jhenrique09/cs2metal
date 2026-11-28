@@ -1,0 +1,235 @@
+/* CS2 Metal: português do Brasil. As chaves e os especificadores de formato
+   são os de en.lproj/Localizable.strings. */
+
+"language.system" = "Idioma do sistema";
+
+"common.back" = "Voltar";
+"common.cancel" = "Cancelar";
+"common.done" = "OK";
+
+"engine.rosetta" = "Rosetta 2";
+"engine.native" = "Nativo (experimental)";
+"engine.rosetta.summary" = "Roda o código do jogo pelo Rosetta 2. O motor testado: jogo online e o overlay da Steam funcionam.";
+"engine.native.summary" = "Traduz o código do jogo com o FEXCore, sem Rosetta. Experimental: só offline e sem o overlay da Steam.";
+
+"format.rate" = "%@/s";
+
+"setup.step.welcome" = "Boas-vindas";
+"setup.step.requirements" = "Seu Mac";
+"setup.step.install" = "Download";
+"setup.step.ready" = "Pronto";
+
+"welcome.kicker" = "COUNTER-STRIKE 2 PARA APPLE SILICON";
+"welcome.title" = "Jogue Counter-Strike 2 no seu Mac.";
+"welcome.body" = "O CS2 Metal baixa a versão Linux do jogo pela Steam e a roda no seu Mac, desenhando cada quadro com Metal. Sua conta e sua biblioteca continuam suas: o jogo conversa com a Steam para macOS, como qualquer outro jogo.";
+"welcome.feature.steam" = "O jogo vem direto dos servidores da Steam, nunca de outro lugar";
+"welcome.feature.metal" = "Feito para Apple silicon: Vulkan sobre Metal, janelas, som e controles nativos";
+"welcome.feature.updates" = "Mantém o jogo e a si mesmo atualizados e inicia com um clique";
+"welcome.start" = "Começar";
+"welcome.disclaimer" = "O CS2 Metal é um projeto independente e gratuito. Não é afiliado nem endossado pela Valve. Counter-Strike e Steam são marcas registradas da Valve Corporation.";
+
+"requirements.title" = "Vamos conferir o seu Mac";
+"requirements.subtitle" = "Tudo abaixo precisa estar verde antes do download. Esta página se atualiza sozinha.";
+"requirements.mac" = "Mac com Apple silicon";
+"requirements.mac.ok" = "%@, macOS %@";
+"requirements.mac.no" = "O CS2 Metal precisa de um Mac com Apple silicon (M1 ou mais novo) e macOS 14 ou mais novo.";
+"requirements.rosetta" = "Rosetta 2";
+"requirements.rosetta.ok" = "Instalado";
+"requirements.rosetta.missing" = "O tradutor da Apple para código Intel, usado pelo motor recomendado. O macOS pede a sua senha.";
+"requirements.rosetta.native" = "Não é necessário para o motor nativo que você escolheu.";
+"requirements.rosetta.install" = "Instalar";
+"requirements.rosetta.installing" = "Instalando…";
+"requirements.rosetta.useNative" = "Usar o motor nativo";
+"requirements.rosetta.failed" = "Não foi possível instalar o Rosetta 2";
+"requirements.space" = "Armazenamento";
+"requirements.space.detail" = "O jogo precisa de cerca de %@ livres; há %@ livres onde ele vai ficar (%@).";
+"requirements.space.existing" = "O jogo já está em %@ e será usado como está.";
+"requirements.location.change" = "Alterar…";
+"requirements.location.choose" = "Usar esta pasta";
+"requirements.location.message" = "Escolha onde guardar o jogo (cerca de 72 GB). Um disco externo também serve.";
+"requirements.steam" = "Steam para macOS";
+"requirements.steam.ok" = "Instalada e conectada";
+"requirements.steam.missing" = "O jogo conversa com a Steam para macOS, que precisa estar aberta sempre que você jogar.";
+"requirements.steam.install" = "Baixar e instalar";
+"requirements.steam.installing" = "Instalando…";
+"requirements.steam.failed" = "Não foi possível instalar a Steam";
+"requirements.steam.setup" = "Abra a Steam uma vez para ela terminar de se configurar e entre na sua conta.";
+"requirements.steam.signIn" = "Entre na Steam com a sua conta.";
+"requirements.steam.open" = "Abrir a Steam";
+"requirements.steam.show" = "Mostrar a Steam";
+"requirements.waiting" = "Esperando tudo ficar pronto…";
+"requirements.continue" = "Baixar o jogo";
+"requirements.continueExisting" = "Usar o jogo instalado";
+
+"install.title" = "Baixando o Counter-Strike 2";
+"install.subtitle" = "A versão Linux do jogo, cerca de 60 GB, dos servidores da Steam. Você pode pausar e voltar depois: o download continua de onde parou.";
+"install.note" = "O steamcmd, o próprio downloader da Valve, entra de forma anônima, que é tudo de que o jogo precisa: sua senha nunca é pedida.";
+"install.step.steamcmd" = "Downloader da Steam";
+"install.step.steamcmd.detail" = "steamcmd, da Valve";
+"install.step.game" = "Counter-Strike 2 para Linux";
+"install.step.game.detail" = "Cerca de 60 GB para baixar, 72 GB em disco";
+"install.step.runtime" = "Runtime do jogo";
+"install.step.runtime.detail" = "Duas bibliotecas do Steam Linux Runtime, da Valve";
+"install.step.prepare" = "Preparando o primeiro início";
+"install.step.prepare.detail" = "Conecta o jogo ao seu Mac e registra um checksum de cada arquivo";
+"install.steamcmd.downloading" = "Baixando o steamcmd…";
+"install.steamcmd.updating" = "O steamcmd está se atualizando…";
+"install.game.starting" = "Conectando à Steam…";
+"install.game.preparing" = "Reservando espaço em disco…";
+"install.game.verifying" = "Conferindo os arquivos… %ld%%";
+"install.game.committing" = "Colocando os arquivos no lugar…";
+"install.game.build" = "Build %@";
+"install.runtime.downloading" = "Baixando…";
+"install.prepare.shims" = "Conectando o jogo ao SDL, ao Vulkan e à Steam deste Mac…";
+"install.prepare.baseline" = "Registrando o checksum de cada arquivo…";
+"install.bytesOf" = "%@ de %@";
+"install.timeLeft" = "faltam %@";
+"install.pause" = "Pausar";
+"install.resume" = "Continuar";
+"install.paused" = "Pausado. Continue quando quiser.";
+
+"ready.kicker" = "TUDO PRONTO";
+"ready.title" = "Pronto para jogar";
+"ready.body" = "O Counter-Strike 2 (build %@) está instalado. O primeiro início mostra uma tela preta por alguns minutos enquanto os shaders do jogo são compilados para Metal, só uma vez.";
+"ready.steam" = "Adicionar à minha biblioteca da Steam";
+"ready.steam.detail" = "Mostra o jogo na Steam, para iniciá-lo de lá também. A Steam fecha e abre de novo para isso.";
+"ready.steam.done" = "Já está na sua biblioteca da Steam.";
+"ready.play" = "Jogar agora";
+"ready.later" = "Depois";
+
+"home.kicker" = "PRONTO PARA JOGAR";
+"home.build" = "Build %@";
+"home.online" = "Online";
+"home.offline" = "Offline";
+"home.play" = "Jogar";
+"home.playIn" = "Iniciando em %ld…";
+"home.onlineNote" = "Online por sua conta e risco: a Valve não oferece suporte ao CS2 Metal. Escolha offline nos Ajustes para jogar só contra bots.";
+"home.offlineNote" = "Offline: só bots e servidores da comunidade sem o Valve Anti-Cheat.";
+"home.status" = "STATUS";
+"home.status.game" = "Jogo";
+"home.status.steamMissing" = "Não instalada";
+"home.status.steamSignIn" = "Entre na sua conta";
+"home.status.steamRunning" = "Aberta";
+"home.status.steamOpens" = "Abre quando você jogar";
+"home.status.upToDate" = "%@, atualizado";
+"home.status.version" = "Versão %@";
+"home.library" = "Biblioteca da Steam";
+"home.library.added" = "O jogo está na sua biblioteca da Steam.";
+"home.library.detail" = "Inicie o jogo pela Steam também.";
+"home.library.add" = "Adicionar";
+"home.logs" = "Logs";
+"home.dataFolder" = "Pasta do jogo";
+"home.help" = "Ajuda";
+"home.disclaimer" = "Não afiliado à Valve.";
+
+"activity.checkingApp" = "Procurando atualizações do CS2 Metal…";
+"activity.updatingApp" = "Atualizando o CS2 Metal para %@…";
+"activity.checkingGame" = "Procurando atualizações do jogo…";
+"activity.updatingGame" = "Atualizando o Counter-Strike 2";
+"activity.updatingGame.detail" = "Build %@ para %@";
+"activity.recordingBaseline" = "Registrando o checksum de cada arquivo…";
+"activity.repairing" = "Conferindo cada arquivo do jogo";
+"activity.openingSteam" = "Abrindo a Steam…";
+"activity.waitingSteam" = "Esperando a Steam entrar na sua conta…";
+"activity.waitingSteam.detail" = "Se a Steam pedir sua senha, entre por lá. O jogo inicia quando a Steam estiver online.";
+"activity.waitingSteam.skip" = "Iniciar assim mesmo";
+"activity.preparing" = "Preparando o jogo…";
+"activity.starting" = "Iniciando o Counter-Strike 2…";
+
+"running.title" = "O Counter-Strike 2 está aberto";
+"running.detail" = "Jogando há %@";
+"running.show" = "Mostrar o jogo";
+"running.quit" = "Fechar o jogo";
+"running.forceQuit" = "Forçar o encerramento";
+
+"session.ended" = "Jogo fechado depois de %@";
+"session.stoppedEarly" = "O jogo parou logo depois de iniciar";
+"session.stoppedEarly.detail" = "Ele rodou por %@. O log mostra o motivo; anexe-o ao relatar um problema.";
+
+"play.failed" = "Não foi possível iniciar o jogo";
+"play.alreadyRunning" = "O Counter-Strike 2 já está aberto.";
+"repair.done" = "Todos os arquivos do jogo foram conferidos";
+"repair.failed" = "Não foi possível conferir os arquivos do jogo";
+
+"risk.title" = "Jogar online";
+"risk.body" = "Online, o jogo entra nos servidores oficiais da Valve, protegidos pelo Valve Anti-Cheat (VAC).";
+"risk.point.vac" = "A Valve não oferece suporte ao CS2 Metal, e não se sabe como o VAC o trata.";
+"risk.point.account" = "Jogue online só com uma conta que você aceite perder.";
+"risk.point.offline" = "Offline, o jogo é contra bots e em servidores da comunidade sem VAC, sem risco.";
+"risk.online" = "Jogar online";
+"risk.offline" = "Jogar offline";
+
+"settings.title" = "Ajustes";
+"settings.section.general" = "Geral";
+"settings.section.game" = "Jogo";
+"settings.section.files" = "Arquivos";
+"settings.section.about" = "Sobre";
+"settings.language" = "Idioma";
+"settings.autoStart" = "Iniciar o jogo quando o CS2 Metal abrir";
+"settings.autoStart.detail" = "Procura atualizações e depois inicia. Uma contagem regressiva permite interromper.";
+"settings.autoUpdate" = "Instalar atualizações do CS2 Metal automaticamente";
+"settings.autoUpdate.detail" = "Antes de cada início, a partir das releases do projeto no GitHub.";
+"settings.checkNow" = "Verificar agora";
+"settings.mode" = "Modo";
+"settings.mode.online" = "Online";
+"settings.mode.offline" = "Offline (bots)";
+"settings.mode.onlineNote" = "Servidores oficiais, com o Valve Anti-Cheat, por sua conta e risco.";
+"settings.mode.offlineNote" = "Inicia com -insecure: só bots e servidores da comunidade sem VAC.";
+"settings.mode.nativeNote" = "Por enquanto, o motor nativo sempre inicia offline.";
+"settings.engine" = "Motor";
+"settings.overlay" = "Overlay da Steam";
+"settings.overlay.detail" = "Shift-Tab no jogo e as páginas que ele abre na Steam.";
+"settings.launchOptions" = "Opções de inicialização";
+"settings.launchOptions.detail" = "Passadas ao jogo, como nas opções de inicialização da Steam.";
+"settings.location" = "Pasta do jogo";
+"settings.reveal" = "Mostrar no Finder";
+"settings.repair" = "Reparar o jogo";
+"settings.repair.detail" = "Confere cada arquivo com a Steam e baixa o que estiver diferente.";
+"settings.repair.button" = "Reparar";
+"settings.library.again" = "Adicionar de novo";
+"settings.about" = "CS2 Metal %@ (%@). Software livre sob a GPL-3.0.";
+
+"shortcut.quittingSteam" = "Fechando a Steam para adicionar o jogo à biblioteca…";
+"shortcut.adding" = "Adicionando o jogo à sua biblioteca da Steam…";
+"shortcut.added" = "Adicionado à sua biblioteca da Steam";
+"shortcut.addedDetail" = "Procure em Jogos não Steam, na biblioteca da Steam.";
+"shortcut.alreadyThere" = "Ele já estava lá.";
+"shortcut.failed" = "Não foi possível adicionar o jogo à Steam";
+"shortcut.steamWouldNotQuit" = "A Steam não fechou. Feche-a pelo menu dela e tente de novo.";
+
+"update.available" = "Versão %@ disponível";
+"update.install" = "Atualizar";
+"update.notes" = "Novidades";
+"update.installing" = "Atualizando…";
+"update.checking" = "Verificando…";
+"update.upToDate" = "A versão %@ é a mais nova.";
+"update.checkFailed" = "Não foi possível procurar atualizações: %@";
+"update.done" = "O CS2 Metal foi atualizado para %@";
+"update.failed" = "Não foi possível atualizar o CS2 Metal";
+"update.error.notWritable" = "O CS2 Metal não consegue se substituir onde está. Mova-o para a pasta Aplicativos.";
+"update.error.checksum" = "O download não confere com o checksum publicado, então não foi instalado.";
+"update.error.wrongApp" = "O download não contém esta versão do CS2 Metal, então não foi instalado.";
+"update.error.signature" = "O download não está assinado pelo mesmo desenvolvedor, então não foi instalado.";
+
+"placement.title" = "Mova o CS2 Metal para Aplicativos";
+"placement.body" = "O CS2 Metal está rodando da imagem de disco ou de onde o macOS deixou o download. Ele precisa estar na pasta Aplicativos para se atualizar e para a Steam encontrá-lo.";
+"placement.move" = "Mover para Aplicativos";
+"placement.failed" = "Não foi possível mover o CS2 Metal";
+
+"notice.showLog" = "Mostrar o log";
+
+"error.steamcmdMissing" = "O downloader da Steam, o steamcmd, não está instalado.";
+"error.steamcmd" = "O download da Steam parou: %@";
+"error.runtimeChecksum" = "O download do runtime não confere com o checksum da Valve. Tente de novo.";
+"error.runtimeMissing" = "O arquivo do runtime não continha as bibliotecas esperadas.";
+"error.hostMissing" = "Esta cópia do CS2 Metal está sem o motor %@. Baixe-a de novo.";
+"error.host" = "%@";
+"error.noRosetta" = "O Rosetta 2 não está instalado. Instale-o ou escolha o motor nativo nos Ajustes.";
+"error.notEnoughSpace" = "Espaço insuficiente: %@ necessários, %@ livres.";
+"error.steamNotInstalled" = "A Steam para macOS não está instalada ou configurada.";
+"error.gameMissing" = "O jogo não está instalado.";
+"error.alreadyRunning" = "O jogo já está aberto.";
+
+"steamcmd.diskFull" = "o disco está cheio. Libere espaço, ou mude a pasta do jogo nos Ajustes, e tente de novo.";
+"steamcmd.network" = "Não foi possível falar com a Steam. Confira sua conexão e tente de novo.";
+"steamcmd.diskWrite" = "um arquivo não pôde ser gravado. Confira o disco e tente de novo.";

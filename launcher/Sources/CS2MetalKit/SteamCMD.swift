@@ -1,0 +1,173 @@
+import Foundation
+
+/// What steamcmd reports while it works, from one line of its output.
+public enum SteamCMDEvent: Equatable, Sendable {
+    /// steamcmd updating itself, at its first start: a share done, if it says.
+    case updatingItself(Double?)
+    /// The app's update job: its state (downloading, verifying, ...), the share
+    /// done, and the bytes done of the bytes to do.
+    case state(SteamCMDState, fraction: Double, done: Int64, total: Int64)
+    case success
+    case failure(String)
+
+    /// Reads one line. Lines that report nothing are nil.
+    public static func parse(_ raw: String) -> SteamCMDEvent? {
+        let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if line.isEmpty { return nil }
+        // " Update state (0x61) downloading, progress: 45.67 (123 / 456)"
+        if let match = line.firstMatch(of: /Update state \(0x([0-9a-fA-F]+)\) ([^,]+), progress: ([0-9.]+) \((\d+) \/ (\d+)\)/) {
+            let code = Int(match.1, radix: 16) ?? 0
+            let percent = Double(match.3) ?? 0
+            return .state(SteamCMDState(code: code, name: String(match.2)), fraction: min(max(percent / 100, 0), 1),
+                          done: Int64(match.4) ?? 0, total: Int64(match.5) ?? 0)
+        }
+        // "[ 12%] Downloading update (1,234 of 45,678 KB)..." / "[----] Extracting package..."
+        if line.hasPrefix("["), let close = line.firstIndex(of: "]"), line.distance(from: line.startIndex, to: close) <= 6 {
+            let tag = line[line.index(after: line.startIndex)..<close].trimmingCharacters(in: .whitespaces)
+            let rest = line[line.index(after: close)...].lowercased()
+            if rest.contains("update") || rest.contains("package") || rest.contains("verif") || rest.contains("download") {
+                if tag.hasSuffix("%"), let p = Double(tag.dropLast()) { return .updatingItself(p / 100) }
+                return .updatingItself(nil)
+            }
+        }
+        if line.hasPrefix("Success! App") { return .success }
+        if line.hasPrefix("ERROR!") || line.hasPrefix("Error!") || line.hasPrefix("FAILED") {
+            return .failure(line)
+        }
+        return nil
+    }
+}
+
+/// The state an app's update job reports.
+public struct SteamCMDState: Equatable, Sendable {
+    public let code: Int
+    public let name: String
+
+    public enum Kind: Sendable { case preparing, downloading, verifying, committing, other }
+
+    public var kind: Kind {
+        let n = name.lowercased()
+        if n.contains("download") { return .downloading }
+        if n.contains("verif") { return .verifying }
+        if n.contains("commit") || n.contains("staging") { return .committing }
+        if n.contains("preallocat") || n.contains("reconfigur") || n.contains("validating") { return .preparing }
+        return .other
+    }
+}
+
+/// Valve's command-line Steam client, which downloads the Linux build of the
+/// game onto this Mac. It signs in anonymously: the anonymous account holds a
+/// licence for the game, so no password is ever involved.
+public struct SteamCMD: Sendable {
+    public let directory: URL
+
+    public static let archive = URL(string: "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_osx.tar.gz")!
+
+    public init(directory: URL) {
+        self.directory = directory
+    }
+
+    public var script: URL { directory.appendingPathComponent("steamcmd.sh") }
+
+    public var isInstalled: Bool { FileManager.default.isExecutableFile(atPath: script.path) }
+
+    /// Downloads and unpacks steamcmd. It updates itself at its first start.
+    public func install(progress: Downloader.Progress? = nil) async throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        let tarball = directory.appendingPathComponent("steamcmd_osx.tar.gz")
+        try await Downloader.download(Self.archive, to: tarball, progress: progress)
+        try await ProcessRunner.check(URL(fileURLWithPath: "/usr/bin/tar"), ["-xzf", tarball.path, "-C", directory.path])
+        try? fm.removeItem(at: tarball)
+        guard isInstalled else { throw SetupError.steamcmdMissing }
+    }
+
+    /// The build Steam offers on the public branch, asked anonymously.
+    public func offeredBuild() async throws -> String? {
+        let result = try await run(["+login", "anonymous", "+app_info_update", "1",
+                                    "+app_info_print", "\(SteamApp.id)", "+quit"])
+        return GameBuild.offered(appInfo: result.output)
+    }
+
+    /// Downloads the game, or brings it up to date, and checks every file.
+    /// steamcmd resumes an interrupted download where it stopped.
+    public func installGame(into game: URL, login: String = "anonymous",
+                            event: @escaping @Sendable (SteamCMDEvent) -> Void) async throws {
+        try FileManager.default.createDirectory(at: game, withIntermediateDirectories: true)
+        let failures = FailureBox()
+        let result = try await run([
+            "+@ShutdownOnFailedCommand", "1", "+@NoPromptForPassword", "1",
+            "+@sSteamCmdForcePlatformType", "linux", "+force_install_dir", game.path,
+            "+login", login, "+app_update", "\(SteamApp.id)", "validate", "+quit",
+        ], keep: 200_000) { line in
+            guard let parsed = SteamCMDEvent.parse(line) else { return }
+            if case let .failure(message) = parsed { failures.set(message) }
+            event(parsed)
+        }
+        if let message = failures.message { throw SetupError.steamcmd(message) }
+        guard result.status == 0 else { throw SetupError.steamcmd("steamcmd exited with status \(result.status)") }
+    }
+
+    /// Runs steamcmd under a pseudo-terminal (`script`), so that it reports
+    /// progress as it goes rather than when its output buffer fills, from its
+    /// own directory, without a terminal to read a password from.
+    private func run(_ arguments: [String], keep: Int = 64_000,
+                     line: (@Sendable (String) -> Void)? = nil) async throws -> ProcessRunner.Result {
+        guard isInstalled else { throw SetupError.steamcmdMissing }
+        var environment = ProcessInfo.processInfo.environment
+        environment["TERM"] = "dumb"
+        return try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/script"),
+                                           ["-q", "/dev/null", script.path] + arguments,
+                                           environment: environment, directory: directory, keep: keep, line: line)
+    }
+}
+
+final class FailureBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var first: String?
+    func set(_ m: String) { lock.lock(); if first == nil { first = m }; lock.unlock() }
+    var message: String? { lock.lock(); defer { lock.unlock() }; return first }
+}
+
+/// Errors of setting up and starting the game, worded for the person playing.
+public enum SetupError: Error, Equatable, LocalizedError {
+    case steamcmdMissing
+    case steamcmd(String)
+    case runtimeChecksum
+    case runtimeMissing
+    case hostMissing(Engine)
+    case host(String)
+    case notEnoughSpace(needed: Int64, free: Int64)
+    case steamNotInstalled
+    case gameMissing
+    case alreadyRunning
+
+    public var errorDescription: String? {
+        switch self {
+        case .steamcmdMissing: return L("error.steamcmdMissing")
+        case let .steamcmd(message): return L("error.steamcmd", SteamCMDFailure.explain(message))
+        case .runtimeChecksum: return L("error.runtimeChecksum")
+        case .runtimeMissing: return L("error.runtimeMissing")
+        case let .hostMissing(engine): return L("error.hostMissing", engine.displayName)
+        case let .host(message): return L("error.host", message)
+        case let .notEnoughSpace(needed, free):
+            return L("error.notEnoughSpace", ByteFormat.string(needed), ByteFormat.string(free))
+        case .steamNotInstalled: return L("error.steamNotInstalled")
+        case .gameMissing: return L("error.gameMissing")
+        case .alreadyRunning: return L("error.alreadyRunning")
+        }
+    }
+}
+
+/// Turns steamcmd's terse failures into something to act on.
+public enum SteamCMDFailure {
+    public static func explain(_ message: String) -> String {
+        let m = message.lowercased()
+        if m.contains("disk") && (m.contains("space") || m.contains("full")) || m.contains("0x202") {
+            return L("steamcmd.diskFull")
+        }
+        if m.contains("no connection") || m.contains("timeout") || m.contains("0x602") { return L("steamcmd.network") }
+        if m.contains("write") { return L("steamcmd.diskWrite") }
+        return message
+    }
+}
