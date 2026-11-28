@@ -42,7 +42,9 @@ fail() {
 }
 
 steam_running() { pgrep -f "Steam.AppBundle/Steam/Contents/MacOS/steam_osx" > /dev/null; }
-game_running() { pgrep -x cs2metal > /dev/null; }
+# A game is a host running `run`: other uses of the program (`exec`, `baseline`,
+# `inspect`) are not, and a stuck one of those must not keep the game from starting.
+game_running() { pgrep -f "cs2metal run --game-dir" > /dev/null; }
 
 # Converts the game's own icon, a 512-pixel bitmap in the installation, into
 # the .icns file named, in the sizes one holds. Nothing of Valve's is shipped
