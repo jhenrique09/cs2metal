@@ -8,6 +8,8 @@ builds it into a disk image, and `.github/workflows/release.yml` publishes
 that as a GitHub release. The scripts of [getting started](GETTING_STARTED.md)
 stay for building from a checkout and share the same files under
 `~/cs2-metal`, so either can set up the game and either can start it.
+Distributing the built app is the owner's
+[decision](RELEASE_DISTRIBUTION_DECISION.md) of 28 November 2026.
 
 ## Why an app
 

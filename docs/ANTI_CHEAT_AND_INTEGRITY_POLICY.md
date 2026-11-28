@@ -70,7 +70,14 @@ one day, not evidence of safety.
   and configuration keys needed to describe behavior. Diagnostics are paraphrased,
   not quoted. A public third-party source is cited by link, never copied in.
 - Third-party runtime pieces (a Vulkan driver, the Steam Linux Runtime's C++
-  libraries, macOS builds of SDL) are downloaded by the owner from their upstreams.
+  libraries, macOS builds of SDL) are downloaded by the owner from their upstreams
+  when building from a checkout.
+- Built releases of the app are distributed as GitHub releases, by owner decision
+  on 28 November 2026 ([decision](RELEASE_DISTRIBUTION_DECISION.md)). They carry
+  the project's programs, the guest's C library, FEXCore, SDL 3, the Vulkan loader,
+  and MoltenVK, each with its licence and source, and nothing of Valve's: the app
+  downloads the game, steamcmd, and the Steam Linux Runtime on the player's Mac
+  from Valve's servers.
 
 ## Licensing
 
