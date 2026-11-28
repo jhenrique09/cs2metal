@@ -48,7 +48,7 @@ fi
 # Xcode command line tools.
 if command -v swift > /dev/null; then
     echo "==> launcher tests (swift test)"
-    (cd launcher && swift test --quiet)
+    (cd launcher && swift test)
 fi
 
 echo "==> all checks passed"
