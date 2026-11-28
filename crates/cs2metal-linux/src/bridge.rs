@@ -103,7 +103,9 @@ impl Native {
         if let Some(&e) = self.host.get(&(target, fixed)) {
             return Ok(e);
         }
-        let e = made(hostcall::make(Target::Function(target), fixed))?;
+        // Fixed entries are the Steam bridge's, whose client library keeps
+        // guest hooks and calls them later.
+        let e = made(hostcall::make_with(Target::Function(target), fixed, fixed))?;
         self.host.insert((target, fixed), e);
         Ok(e)
     }
@@ -123,7 +125,7 @@ impl Native {
         }
         let mut slots = Vec::with_capacity(PROXY_SLOTS as usize);
         for n in 0..PROXY_SLOTS {
-            slots.push(made(hostcall::make(Target::ProxySlot(n), true))?);
+            slots.push(made(hostcall::make_with(Target::ProxySlot(n), true, true))?);
         }
         let table: &'static [u64] = Box::leak(slots.into_boxed_slice());
         self.proxy_vtable = Some(table);

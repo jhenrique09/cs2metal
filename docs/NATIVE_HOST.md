@@ -95,6 +95,13 @@ The SDL, Vulkan, and Steam bridges are the Rosetta host's, through
   code that runs the guest function nested in the guest thread that is in a host
   call, as a FEXCore thread of its own, its arguments moved back to the x86-64
   convention.
+- A guest function handed to the Steam client library as an argument (the
+  game's `libsteam_api.so` gives it a hook at start, which it calls later from
+  inside other calls) is passed as one of those trampolines too. The Steam
+  bridge's entries look at their six register arguments: a pointer into guest
+  code that is not a C string becomes a trampoline. Without that, the native
+  library jumps to x86 code and the thread never comes back; that was the hang
+  on quitting, and sometimes at start, seen on 28 November 2026.
 - Vulkan commands are not recorded on the guest's side: the recording functions
   are host code that only the Rosetta host's guest can call directly. Each
   command is a host call.

@@ -131,13 +131,22 @@ impl Map {
     }
 
     /// The protection of the guest page at `addr`, if mapped.
-    #[cfg(test)]
     fn prot_at(&self, addr: u64) -> Option<u8> {
         self.overlapping(addr, addr + 1).next().map(|(_, _, p)| p)
     }
 }
 
 static MAP: Mutex<Option<Map>> = Mutex::new(None);
+
+/// Whether `addr` is in a guest page mapped executable: guest code, which
+/// native code must not be handed to call.
+pub(crate) fn is_guest_code(addr: u64) -> bool {
+    MAP.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .as_ref()
+        .and_then(|m| m.prot_at(addr))
+        .is_some_and(|p| p & PROT_EXEC != 0)
+}
 
 fn with_map<T>(f: impl FnOnce(&mut Map) -> T) -> T {
     let mut guard = MAP

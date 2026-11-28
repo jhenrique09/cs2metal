@@ -17,6 +17,13 @@
 //! That covers every function whose arguments are scalars or pointers, with no
 //! more than eight of each class, or more when each extra one takes eight bytes,
 //! and none variadic. A function outside that needs an entry of its own kind.
+//!
+//! An entry made with `callbacks` also looks at the six register arguments
+//! for guest functions: a pointer into guest code, handed to a native library
+//! that would call it as native code. Each is passed as a FEXCore trampoline
+//! that runs the guest function instead (the Steam client library takes such
+//! hooks from the game's `libsteam_api.so` and calls them later, from inside
+//! another call).
 
 use std::sync::Mutex;
 
@@ -36,6 +43,8 @@ struct Entry {
     target: Target,
     /// Whether the return fixup applies to what it returns.
     fixed: bool,
+    /// Whether guest functions among its arguments become trampolines.
+    callbacks: bool,
 }
 
 static ENTRY_TARGETS: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
@@ -63,6 +72,12 @@ pub(crate) fn entry(address: u64) -> u64 {
 
 /// Makes a guest entry for `target`, with the return fixup when `fixed`.
 pub(crate) fn make(target: Target, fixed: bool) -> u64 {
+    make_with(target, fixed, false)
+}
+
+/// As [`make`], and when `callbacks`, guest functions among the arguments are
+/// passed as trampolines.
+pub(crate) fn make_with(target: Target, fixed: bool, callbacks: bool) -> u64 {
     let Ok(mut targets) = ENTRY_TARGETS.lock() else {
         return 0;
     };
@@ -74,7 +89,11 @@ pub(crate) fn make(target: Target, fixed: bool) -> u64 {
     code.extend(cs2metal_fex::hostcall_stub().to_le_bytes());
     let at = place(&code);
     if at != 0 {
-        targets.push(Entry { target, fixed });
+        targets.push(Entry {
+            target,
+            fixed,
+            callbacks,
+        });
     }
     at
 }
@@ -167,6 +186,15 @@ pub(crate) fn call(id: u64, regs: *mut u64, xmm: *mut u128) {
             }
         }
     };
+    if entry.callbacks {
+        // `this`, for a method, is a native object, not a guest function.
+        let first = usize::from(matches!(entry.target, Target::ProxySlot(_)));
+        for arg in &mut ints[first..6] {
+            if let Some(trampoline) = callback(*arg) {
+                *arg = trampoline;
+            }
+        }
+    }
     let traced = tracing();
     if traced {
         eprintln!(
@@ -196,6 +224,67 @@ pub(crate) fn call(id: u64, regs: *mut u64, xmm: *mut u128) {
     gpr[reg::RDX] = r1;
     vec[0] = v0;
     vec[1] = v1;
+}
+
+/// The trampolines made for guest functions handed to native code, by guest
+/// address.
+static CALLBACKS: Mutex<Option<std::collections::HashMap<u64, u64>>> = Mutex::new(None);
+
+/// The trampoline that stands for `arg` when it is a guest function; `None`
+/// for any other value. A guest address is above the first 4 GiB and below the
+/// top of user memory, which filters out most numbers before the lookup. Some
+/// of the game's libraries keep their constant strings in executable segments,
+/// and the Steam bridge's calls take interface names: a pointer to a C string
+/// is not a function.
+fn callback(arg: u64) -> Option<u64> {
+    if !(1 << 32..1 << 47).contains(&arg) || !crate::gmem::is_guest_code(arg) {
+        return None;
+    }
+    // SAFETY: `arg` is in mapped guest memory, readable on the host (guest
+    // code is read by the translator); the string's end is looked for no
+    // further than the end of its 4 KiB page.
+    if unsafe { c_string_at(arg) } {
+        return None;
+    }
+    let mut cache = CALLBACKS.lock().ok()?;
+    let cache = cache.get_or_insert_with(std::collections::HashMap::new);
+    if let Some(&t) = cache.get(&arg) {
+        return Some(t);
+    }
+    let t = cs2metal_fex::guest_trampoline(arg);
+    if t == 0 {
+        eprintln!("cs2metal: no trampoline is left for the guest function {arg:#x}");
+        return None;
+    }
+    eprintln!(
+        "cs2metal: a guest function, {arg:#x}, handed to native code runs through a trampoline"
+    );
+    cache.insert(arg, t);
+    Some(t)
+}
+
+/// Whether the bytes at `at` are a C string: at least one printable character,
+/// then a NUL, all before the end of the 4 KiB page. A function's first bytes
+/// are almost never that: the instructions functions start with (`endbr64`,
+/// `push`, `sub rsp`, `mov`, `xor`, `ret`, `jmp`) hold a byte that is neither
+/// printable nor zero before any zero byte.
+///
+/// # Safety
+///
+/// The 4 KiB page that holds `at` must be readable.
+unsafe fn c_string_at(at: u64) -> bool {
+    let end = (at | 0xfff) + 1;
+    let mut p = at;
+    while p < end {
+        // SAFETY: inside the readable page, by the caller's contract.
+        let b = unsafe { std::ptr::read(p as *const u8) };
+        match b {
+            0 => return p > at,
+            b'\t' | b'\n' | b'\r' | 0x20..=0x7e => p += 1,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Calls a native function with the arguments in `ints` (`x0` to `x7`, then
@@ -280,4 +369,51 @@ fn name(address: u64) -> String {
         };
     }
     format!("{address:#x}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::c_string_at;
+
+    /// A page-aligned 4 KiB buffer holding `bytes` at `offset`.
+    fn page(offset: usize, bytes: &[u8]) -> (Vec<u8>, u64) {
+        let mut buffer = vec![0xccu8; 3 * 4096];
+        let base = (buffer.as_ptr() as usize).next_multiple_of(4096) - buffer.as_ptr() as usize;
+        buffer[base + offset..base + offset + bytes.len()].copy_from_slice(bytes);
+        let at = buffer.as_ptr() as u64 + (base + offset) as u64;
+        (buffer, at)
+    }
+
+    #[test]
+    fn an_interface_name_is_a_string() {
+        let (_keep, at) = page(16, b"SteamClient020\0");
+        // SAFETY: the buffer's page is readable.
+        assert!(unsafe { c_string_at(at) });
+    }
+
+    #[test]
+    fn function_prologues_are_not_strings() {
+        let prologues: [&[u8]; 5] = [
+            &[0xf3, 0x0f, 0x1e, 0xfa, 0x55],             // endbr64; push rbp
+            &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x48], // push r15; push r14; push r13; mov
+            &[0x31, 0xc0, 0xc3],                         // xor eax, eax; ret
+            &[0x48, 0x83, 0xec, 0x08],                   // sub rsp, 8
+            &[0xc3, 0x00],                               // ret
+        ];
+        for code in prologues {
+            let (_keep, at) = page(64, code);
+            // SAFETY: as above.
+            assert!(!unsafe { c_string_at(at) }, "{code:02x?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_string_or_one_that_runs_off_its_page_is_not_one() {
+        let (_keep, at) = page(32, b"\0");
+        // SAFETY: as above.
+        assert!(!unsafe { c_string_at(at) });
+        let (_keep, at) = page(4096 - 4, b"abcd");
+        // SAFETY: as above.
+        assert!(!unsafe { c_string_at(at) });
+    }
 }
