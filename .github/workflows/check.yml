@@ -39,3 +39,18 @@ jobs:
 
       - name: Run the checks
         run: tools/check.sh
+
+  launcher:
+    name: Launcher (Swift)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Test the launcher's library
+        run: cd launcher && swift test
+
+      - name: Build the app
+        run: cd launcher && swift build -c release --arch arm64 --product CS2Metal
