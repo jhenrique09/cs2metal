@@ -5,6 +5,8 @@
 #   app's updater offers it to everyone on the same channel.
 # - Running the workflow by hand builds the version given and keeps the
 #   release as a draft, to try before publishing.
+# - Pushing a branch ci/<anything> builds the app and keeps it as a workflow
+#   artifact, without a release: the way to try a change to this workflow.
 #
 # Signing: without secrets the app is signed ad hoc, and macOS asks people to
 # allow it once in System Settings, Privacy & Security. With these repository
@@ -17,6 +19,7 @@ name: release
 on:
   push:
     tags: ["v[0-9]*"]
+    branches: ["ci/**"]
   workflow_dispatch:
     inputs:
       version:
@@ -44,9 +47,15 @@ jobs:
       - id: v
         env:
           INPUT: ${{ github.event.inputs.version }}
+          REF: ${{ github.ref }}
           TAG: ${{ github.ref_name }}
+          RUN: ${{ github.run_number }}
         run: |
-          version="${INPUT:-${TAG#v}}"
+          case "$REF" in
+            refs/tags/*) version="${TAG#v}" ;;
+            refs/heads/ci/*) version="0.0.0-ci.$RUN" ;;
+            *) version="$INPUT" ;;
+          esac
           echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' || {
             echo "not a version: $version" >&2; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -171,6 +180,7 @@ jobs:
   publish:
     name: GitHub release
     needs: [version, app]
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
