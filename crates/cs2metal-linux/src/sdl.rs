@@ -725,7 +725,6 @@ named!(named_relative_mouse, "SDL_SetWindowRelativeMouseMode");
 named!(named_mouse_grab, "SDL_SetWindowMouseGrab");
 named!(named_start_text, "SDL_StartTextInput");
 named!(named_stop_text, "SDL_StopTextInput");
-named!(named_raise_window, "SDL_RaiseWindow");
 named!(named_show_cursor, "SDL_ShowCursor");
 named!(named_hide_cursor, "SDL_HideCursor");
 
@@ -1471,6 +1470,37 @@ fn set_presentation(options: usize) {
     }
 }
 
+/// `[CATransaction flush]`, on the main thread: hands the window server the
+/// windows as they stand now.
+///
+/// AppKit sends a window's contents to the window server when the main thread
+/// next returns to its run loop, which under SDL is the next time the game
+/// takes its events. The game makes its window and then loads for many seconds
+/// without taking one. Until then the window server holds a window with
+/// nothing in it and gives a click on it to whatever lies behind: the desktop,
+/// or another application's window, which then takes the keyboard focus from
+/// the game. The game mutes its sound while it does not have the focus, so it
+/// came up silent until the owner switched back to it.
+fn commit_layers() {
+    // SAFETY: pthread_main_np has no preconditions.
+    if unsafe { libc::pthread_main_np() } == 0 {
+        return;
+    }
+    // SAFETY: the Objective-C runtime's lookups by name, and a class message
+    // that takes no argument and returns nothing, as Core Animation declares
+    // it.
+    unsafe {
+        let class = objc_getClass(c"CATransaction".as_ptr());
+        if class.is_null() {
+            return;
+        }
+        let flush = std::mem::transmute::<*const (), extern "C" fn(*mut c_void, *mut c_void)>(
+            objc_msgSend as *const (),
+        );
+        flush(class, sel_registerName(c"flush".as_ptr()));
+    }
+}
+
 const WINDOW_FULLSCREEN: u64 = 0x1;
 const WINDOW_HIDDEN: u64 = 0x8;
 const WINDOW_BORDERLESS: u64 = 0x10;
@@ -1575,6 +1605,41 @@ fitted!(fitted_set_fullscreen_mode, "SDL_SetWindowFullscreenMode");
 fitted!(fitted_sync, "SDL_SyncWindow");
 fitted!(fitted_restore, "SDL_RestoreWindow");
 
+/// A wrapper for a host function that takes the window and puts it on the
+/// screen or in front: the call, then [`commit_layers`], so that the window
+/// takes clicks before the game next takes its events. The trace names the
+/// call and the guest code that made it.
+macro_rules! shown {
+    ($wrapper:ident, $name:literal) => {
+        extern "C" fn $wrapper(window: u64, b: u64, c: u64) -> u64 {
+            let f = real($name);
+            if f == 0 {
+                return 0;
+            }
+            // SAFETY: the host library's function of that name; the ABI
+            // ignores arguments it does not take.
+            let f = unsafe { std::mem::transmute::<usize, extern "C" fn(u64, u64, u64) -> u64>(f) };
+            let result = f(window, b, c);
+            commit_layers();
+            if tracing() {
+                let callers = guest_callers();
+                eprintln!(
+                    "cs2metal: {}({window:#x}) returned {:#x}, callers {:#x} {:#x} {:#x}",
+                    $name,
+                    result & 0xff,
+                    callers[0],
+                    callers[1],
+                    callers[2]
+                );
+            }
+            result
+        }
+    };
+}
+
+shown!(shown_show, "SDL_ShowWindow");
+shown!(shown_raise, "SDL_RaiseWindow");
+
 /// `SDL_DestroyWindow(window)`: the Dock and the menu bar come back first.
 extern "C" fn destroy_window(window: u64) {
     if SCREEN_TAKEN.swap(false, std::sync::atomic::Ordering::Relaxed) {
@@ -1630,7 +1695,8 @@ fn name_window(window: u64) {
 
 /// `SDL_CreateWindowWithProperties(props)`: the window, named as the game will
 /// look for it, then raised and given the focus, since the process does not come
-/// to the front by itself.
+/// to the front by itself, and handed to the window server at once
+/// ([`commit_layers`]).
 extern "C" fn create_window_with_properties(props: u32) -> u64 {
     let f = real("SDL_CreateWindowWithProperties");
     if f == 0 {
@@ -1648,6 +1714,7 @@ extern "C" fn create_window_with_properties(props: u32) -> u64 {
         raise(window);
     }
     fit_screen(window);
+    commit_layers();
     window
 }
 
@@ -1802,7 +1869,6 @@ fn wrapper(name: &[u8]) -> Option<u64> {
         b"SDL_SetWindowMouseGrab" if tracing() => named_mouse_grab as *const (),
         b"SDL_StartTextInput" if tracing() => named_start_text as *const (),
         b"SDL_StopTextInput" if tracing() => named_stop_text as *const (),
-        b"SDL_RaiseWindow" if tracing() => named_raise_window as *const (),
         b"SDL_ShowCursor" if tracing() => named_show_cursor as *const (),
         b"SDL_HideCursor" if tracing() => named_hide_cursor as *const (),
         b"SDL_SetHint" if tracing() => traced_set_hint as *const (),
@@ -1824,6 +1890,8 @@ fn wrapper(name: &[u8]) -> Option<u64> {
         b"SDL_SetWindowFullscreenMode" => fitted_set_fullscreen_mode as *const (),
         b"SDL_SyncWindow" => fitted_sync as *const (),
         b"SDL_RestoreWindow" => fitted_restore as *const (),
+        b"SDL_ShowWindow" => shown_show as *const (),
+        b"SDL_RaiseWindow" => shown_raise as *const (),
         b"SDL_DestroyWindow" => destroy_window as *const (),
         b"SDL_CreateWindowWithProperties" => create_window_with_properties as *const (),
         b"SDL_IOFromFile" => io_from_file as *const (),
@@ -2329,6 +2397,14 @@ mod tests {
     }
 
     #[test]
+    fn committing_the_windows_off_the_main_thread_does_nothing() {
+        // AppKit's windows belong to the main thread; a test never runs on it.
+        std::thread::spawn(commit_layers)
+            .join()
+            .expect("the thread ends");
+    }
+
+    #[test]
     fn every_wrapped_function_has_a_wrapper() {
         for name in [
             "SDL_SetLogOutputFunction",
@@ -2352,6 +2428,8 @@ mod tests {
             "SDL_SetWindowFullscreenMode",
             "SDL_SyncWindow",
             "SDL_RestoreWindow",
+            "SDL_ShowWindow",
+            "SDL_RaiseWindow",
             "SDL_DestroyWindow",
             "SDL_CreateWindowWithProperties",
         ] {
