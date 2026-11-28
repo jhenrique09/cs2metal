@@ -25,14 +25,15 @@
 #      Linux host named by CS2METAL_BUILD_HOST. It takes about twelve minutes on
 #      an M1 Max, once.
 #
-# 3. The shim libraries (guest/shims), with Apple's clang and the linker in the
-#    Rust toolchain (tools/guest-shims.sh): a few seconds, no container. They are
-#    generated for the functions the game's own SDL and this Mac's Steam client
-#    export, so the game must be downloaded first (./install.sh does both in the
-#    right order).
+# 3. The shim libraries the game is served in place of its SDL, the Vulkan
+#    loader, and the Steam client library: written by the host program itself
+#    (`cs2metal shims`), in a moment, for the functions the game's own SDL and
+#    this Mac's Steam client export, into the installed guest library's shims/.
+#    No compiler is involved. Without the game or Steam yet, they are skipped
+#    here; run.sh writes them again before every start anyway, so an update of
+#    either never needs a build.
 #
-# Needs: the Xcode command line tools, rustup, the game in
-# ~/cs2-metal/data/cs2-linux, and Steam for macOS.
+# Needs: the Xcode command line tools and rustup (for the host program).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -93,15 +94,7 @@ TEXT
 if [ "$host_only" = 1 ]; then
     [ -f "$guest_dir/libc.so.6" ] || fail "no guest library installed yet: run ./build.sh without --host-only"
 else
-    [ -f "$game_dir/game/bin/linuxsteamrt64/libSDL3.so.0" ] ||
-        fail "the game is not in $game_dir: run ./install.sh, which downloads it and then builds"
-    [ -f "$steam_client/steamclient.dylib" ] ||
-        fail "Steam for macOS is not installed: the shims are generated from its client library"
     guest_library
-    say "building the shims"
-    tools/guest-shims.sh "$built"
-    # What the SDL shim was built for; run.sh compares it after a game update.
-    sdl_exports > "$built/SDL_EXPORTS"
 fi
 
 say "installing to $bin_dir"
@@ -117,8 +110,16 @@ rm -f "$bin_dir/cs2metal"
 if [ "$host_only" = 0 ]; then
     rm -rf "$guest_dir.new"
     cp -R "$built" "$guest_dir.new"
+    # What tools/guest-shims.sh left there before the host wrote the shims.
+    rm -rf "$guest_dir.new/shims" "$guest_dir.new/SDL_EXPORTS"
     rm -rf "$guest_dir"
     mv "$guest_dir.new" "$guest_dir"
+fi
+if [ -f "$game_dir/game/bin/linuxsteamrt64/libSDL3.so.0" ] && [ -f "$steam_client/steamclient.dylib" ]; then
+    say "writing the shims"
+    "$host_bin" shims --game-dir "$game_dir" --out "$guest_dir/shims"
+else
+    say "the game or Steam for macOS is not installed yet: run.sh writes the shims before the first start"
 fi
 for script in run.sh run-offline.sh create-shortcut.sh tools/common.sh tools/low-preset.sh \
     tools/host-bundle.sh tools/steam_shortcuts.py; do

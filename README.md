@@ -186,7 +186,7 @@ tools/check.sh           # format, lint, tests, guard and documentation checks
 | What | How | Needs |
 | --- | --- | --- |
 | The host program | cargo, for `x86_64-apple-darwin` | rustup |
-| The shims | Apple's clang and the linker that ships with Rust; generated from the functions the game's SDL and your Steam client export | The Xcode command line tools |
+| The shims | The host program itself (`cs2metal shims`), from the functions the game's SDL and your Steam client export; again before every start | Nothing more |
 | The guest's C library | Debian's glibc 2.31 with [the project's patch](guest/glibc/README.md), built from source in a pinned Linux container | Docker, once |
 
 Only the last needs Docker, because glibc builds only with GCC and GNU binutils for
@@ -234,7 +234,7 @@ against the bundled modules, and lists what a host must provide. Reports go to
 | Path | Contents |
 | --- | --- |
 | `install.sh`, `build.sh`, `run.sh`, `run-offline.sh`, `create-shortcut.sh` | Set up, build, start, and make a shortcut for the game |
-| `apps/cs2metal` | The command-line program: `run`, `baseline`, `inspect`, `inventory`, `tls`, `vulkan` |
+| `apps/cs2metal` | The command-line program: `run`, `shims`, `baseline`, `inspect`, `inventory`, `tls`, `vulkan` |
 | `crates/cs2metal-loader` | Maps guest ELF modules, rewrites `fs` to `gs`, and bridges the guest and host domains |
 | `crates/cs2metal-linux` | The Linux system call layer on macOS, and the Steam, SDL, and Vulkan bridges |
 | `crates/cs2metal-elf` | Bounds-checked, read-only ELF64 parser that reads what a dynamic loader reads |
@@ -242,6 +242,7 @@ against the bundled modules, and lists what a host must provide. Reports go to
 | `crates/cs2metal-inventory` | Installation scan, import resolution, and host requirement report |
 | `crates/cs2metal-codescan` | Code scan: `fs` accesses, unwind coverage, and TLS models per module |
 | `crates/cs2metal-vulkan` | Static scan of the renderer's Vulkan requirements |
+| `crates/cs2metal-shimgen` | Writes the shim libraries served to the game, with no compiler |
 | `guest/` | The guest C library's patch and build, and the shim libraries served to the game |
 | `tools/` | The check suite every commit must pass, the repository guard, and the helpers the scripts above use |
 | `fixtures/`, `spikes/` | Linux test programs the loader is tested with, and small platform probes |

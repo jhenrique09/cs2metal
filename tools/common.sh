@@ -96,10 +96,3 @@ download_game() {
     steamcmd +@sSteamCmdForcePlatformType linux +force_install_dir "$game_dir" \
         +login "$steam_login" +app_update "$app_id" validate +quit
 }
-
-# A checksum of the functions the game's own SDL exports. The SDL shim is built
-# for exactly that list, so a game update that changes it needs a new build.
-sdl_exports() {
-    objdump -T "$game_dir/game/bin/linuxsteamrt64/libSDL3.so.0" 2> /dev/null |
-        awk '$4 == ".text" && $NF ~ /^SDL_/ { print $NF }' | LC_ALL=C sort -u | shasum -a 256 | cut -d' ' -f1
-}

@@ -24,10 +24,12 @@
 #   minute to sign in with the account it remembers. If it asks for a password
 #   instead, sign in and start the game again.
 # - Updates. steamcmd is asked, anonymously, which build Steam offers. If it is
-#   not the installed one, steamcmd downloads it, every game file is hashed again
-#   into the integrity baseline, and the SDL shim is checked against the new
-#   game's SDL: if that changed, the shims must be built again (./build.sh in the
-#   checkout) and the game is not started.
+#   not the installed one, steamcmd downloads it, and every game file is hashed
+#   again into the integrity baseline.
+# - Shims. The libraries the game is served in place of its SDL, the Vulkan
+#   loader, and the Steam client library are written again, in a moment, for the
+#   functions the installed game's SDL and Steam client export (`cs2metal
+#   shims`), so an update of either needs no build.
 # - The first launch starts from the game's own low video preset, with CMAA2
 #   anti-aliasing on (low-preset.sh),
 #   because what the game picks for hardware it does not know can be heavy for
@@ -138,11 +140,14 @@ update_game() {
     download_game || fail "steamcmd could not update the game"
     say "recording the integrity baseline of build $(installed_build)"
     "$host_bin" baseline record "$game_dir" --output "$baseline" --force
-    if [ -f "$guest_dir/SDL_EXPORTS" ] && [ "$(sdl_exports)" != "$(cat "$guest_dir/SDL_EXPORTS")" ]; then
-        fail "this update changed the game's SDL: build the shims again with ./build.sh in the checkout"
-    fi
 }
 update_game
+
+# The shims, for the game and the Steam client as they are now.
+if ! shims_said="$("$host_bin" shims --game-dir "$game_dir" --out "$guest_dir/shims" 2>&1)"; then
+    printf '%s\n' "$shims_said" >&2
+    fail "could not write the shims for this game and this Steam client"
+fi
 
 if [ "$online" = 1 ]; then
     mode=()

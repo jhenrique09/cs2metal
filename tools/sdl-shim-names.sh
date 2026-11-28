@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# For the reference build of the shims (tools/guest-shims.sh) only: the host
+# reads the same list itself when it writes them (cs2metal shims).
 # Writes the export list of the guest's libSDL3.so.0 shim, generated from the
 # game's own libSDL3.so.0, so that the shim exports exactly what the game's SDL
 # does, whatever its version: target/guest-shims/libSDL3_names.h, an X-macro of

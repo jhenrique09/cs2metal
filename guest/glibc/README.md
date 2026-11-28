@@ -38,9 +38,11 @@ they are built, and `SHA256SUMS` says which files they are:
   they match.
 - Otherwise it builds from source with `tools/guest-glibc.sh`.
 
-The shim libraries of `guest/shims/` need no container. `tools/guest-shims.sh`
-builds them on the Mac with Apple's clang and the linker that ships with Rust; they
-include no header of a C library.
+The shim libraries need no container either: the host program writes them
+(`cs2metal shims`, crates/cs2metal-shimgen). The C sources in `guest/shims/`,
+which `tools/guest-shims.sh` builds with Apple's clang and the linker that ships
+with Rust, are the reference the writer is tested against; they include no header
+of a C library.
 
 ## The build from source
 

@@ -1,5 +1,9 @@
 // cs2metal's Linux stand-in for the game's SDL 3 library (libSDL3.so.0).
 //
+// The reference source: the host program writes the shim the game is served
+// (cs2metal shims, crates/cs2metal-shimgen), with no compiler, and its tests
+// compare it with this file built by tools/guest-shims.sh.
+//
 // cs2metal serves this library where the game loads libSDL3.so.0 from. It
 // exports every function the game's own SDL exports, with the same symbol
 // version; each jumps through a table, which the constructor asks the cs2metal
