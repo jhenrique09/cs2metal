@@ -10,7 +10,7 @@ code. It began as a separate repository and was merged, with its history, on
 
 | If you want to | Read |
 | --- | --- |
-| Play | [Getting started](GETTING_STARTED.md), then the risk in the [policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) |
+| Play | The app from the [releases](STANDALONE_APP.md), or [getting started](GETTING_STARTED.md) from a checkout, then the risk in the [policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) |
 | Know what works today | [The client, playable offline](CLIENT_PLAYABLE_2026-11-27.md) and [online play](ONLINE_PLAY_2026-11-27.md) |
 | Understand how it works | [Architecture](ARCHITECTURE.md), then the three bridges: [SDL](SDL_BRIDGE.md), [Vulkan](VULKAN_BRIDGE.md), [Steam](STEAM_BRIDGE_DESIGN.md) |
 | Know why it is built this way | The [decision records](#decision-records) |
@@ -22,6 +22,7 @@ These describe the project as it is and change with it.
 
 | Document | Purpose |
 | --- | --- |
+| [The CS2 Metal app](STANDALONE_APP.md) | The standalone app people download: setup, updates of the game and of itself, the start through LaunchServices, signing, languages, testing. |
 | [Getting started](GETTING_STARTED.md) | Setting up, starting, updating, and removing the game with `install.sh`, `build.sh`, `run.sh`, and `create-shortcut.sh`; where everything is kept; what to do when something goes wrong. |
 | [Architecture](ARCHITECTURE.md) | Layers, process model, dynamic linking, the transform registry, the bridge, the system call layer, the installation overlay, the substitution table, diagnostics. |
 | [The SDL bridge](SDL_BRIDGE.md) | Window, keyboard, mouse, and sound: how the game's SDL calls reach SDL 3 for macOS, and what differs between the two. |

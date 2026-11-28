@@ -1,0 +1,103 @@
+# The CS2 Metal app
+
+## Status
+
+Current as of 28 November 2026. `CS2 Metal.app` (`launcher/`) sets the game
+up, keeps the game and itself up to date, and starts it; `tools/package-app.sh`
+builds it into a disk image, and `.github/workflows/release.yml` publishes
+that as a GitHub release. The scripts of [getting started](GETTING_STARTED.md)
+stay for building from a checkout and share the same files under
+`~/cs2-metal`, so either can set up the game and either can start it.
+
+## Why an app
+
+The scripts need the Xcode command line tools, rustup, the Vulkan SDK, and
+Docker, and they build everything on the player's Mac. The app needs none of
+them: everything that is built is built once, by CI, and carried in the app.
+What the app downloads on the player's Mac is what cannot be shipped: the
+game, steamcmd, and two libraries of the Steam Linux Runtime, each from
+Valve's servers. Nothing of Valve's is in the app.
+
+## What the app does
+
+| When | What |
+| --- | --- |
+| First start from the disk image or Downloads | Asks to be moved to Applications (`SystemCheck.moveToApplications`): from a disk image, or from the read-only copy macOS makes of an unmoved download, it can neither update itself nor be found by Steam. |
+| Setup, step 2 | Checks the Mac: Apple silicon and macOS 14 or newer; Rosetta 2 for the Rosetta host, with a button that runs `softwareupdate --install-rosetta` (macOS asks for a password), or the native host instead; free space where the game goes, which can be moved (an external disk works); Steam for macOS installed, set up, and signed in once, with a button that installs it from Valve's own disk image. The page reads everything again every two seconds. |
+| Setup, step 3 | Downloads steamcmd, then the Linux build with `+@sSteamCmdForcePlatformType linux` and an anonymous sign-in, with its progress, speed, and time left read from steamcmd's output (run under a pseudo-terminal so that it reports as it goes); then the runtime, checked against Valve's published checksums; then writes the shims and records the integrity baseline. Pausing stops steamcmd, which resumes where it stopped. An installation made by `install.sh` is found and used as it is. |
+| Setup, step 4 | Offers to add the app to Steam's library and to start the game whenever the app opens. |
+| Every start | Checks GitHub for a newer release of the app and, unless turned off, installs it and starts again; asks steamcmd which build Steam offers and updates the game and the baseline if it differs; opens Steam if needed and waits for it to sign in (read from its connection log), at most a minute or until told to go on; writes the shims; applies the low video preset on the first launch only (`tools/low-preset.sh`); keeps the last console log; starts the host. |
+| While the game runs | Hides itself, shows the time played when brought forward, and offers to bring the game forward or quit it. When the game ends it comes back; a game that ends within 45 seconds is reported with its log. |
+
+A three-second countdown precedes the automatic start, so the settings stay
+reachable.
+
+## How the game is started
+
+The app starts the host bundle it carries through LaunchServices
+(`NSWorkspace.openApplication`), with the host's arguments and environment,
+rather than as a child process. macOS then treats the game as an application
+of its own: in front, offered Game Mode, and with the timers of a foreground
+application. The waits of a process that macOS treats as background end later
+than the model in `crates/cs2metal-linux/src/clock.rs` assumes; that was seen
+on 28 November 2026 for a process started by a background agent, where a
+plain sleep of 8 ms ended about 4 ms late instead of 2. LaunchServices cannot
+redirect output, so the host writes its log where `CS2METAL_LOG` says.
+
+The plan of a start is the one `run.sh` follows, with the app's own files:
+the guest's C library inside the app, the shims in `data/shims`, SDL 3, the
+Vulkan loader, and MoltenVK from the app's `Frameworks` (`CS2METAL_SDL3`,
+`CS2METAL_VULKAN_LOADER`, `VK_DRIVER_FILES`), online unless offline is chosen,
+and the native host always offline and without the Steam overlay, as in
+`run.sh -native`. Before the first online start the app says what online play
+risks, as the [policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) does, and offers
+offline instead.
+
+## The shims
+
+The shims export what the game's SDL and the player's Steam client library
+export, so they were built on the player's Mac with clang. The app cannot ask
+for clang, so the host writes them itself (`cs2metal shims`), before every
+start: an update of the game or of Steam that changes either library no longer
+needs a rebuild.
+
+## Updates of the app
+
+`ReleaseChecker` asks the GitHub API, anonymously, for the newest release of
+the repository named in the app's `CS2MetalRepository` key (set by the
+packaging script from the repository it builds), and compares versions as
+semantic versioning does. A release carries `CS2Metal-<version>.dmg` for
+people, `CS2Metal-<version>.zip` for the updater, and `SHA256SUMS`.
+`SelfUpdater` installs one only if the archive matches its checksum, the app
+inside has this app's identifier and the release's version, and, when this
+app is signed by a developer team, the new one is signed by the same team. The
+old app goes to the Trash.
+
+## Signing
+
+Without a Developer ID the app is signed ad hoc, and macOS asks people to
+allow it once in System Settings, Privacy & Security. With a Developer ID (the
+release workflow's secrets) the app is signed with the hardened runtime and
+notarized; the hosts then need the entitlements in
+`launcher/packaging/host.entitlements`: JIT and unsigned executable memory,
+library validation off for Valve's client library and overlay, DYLD
+environment variables for the overlay, and the microphone.
+
+## Languages
+
+English is the default and the fallback; Portuguese (Brazil) is complete. The
+tables are `launcher/Resources/<language>.lproj/Localizable.strings`; the
+language can be chosen in the app apart from the system's. A test checks that
+every key the code uses exists and that every language has every key with the
+same format specifiers.
+
+## Testing
+
+- `cd launcher && swift test`: the library's tests (steamcmd's output, the key
+  value formats, the Steam library file against `tools/steam_shortcuts.py`'s
+  bytes, versions, checksums, the launch plan, the string tables).
+- `"dist/CS2 Metal.app/Contents/MacOS/CS2Metal" --snapshot <dir>`: renders every
+  screen in sample states, in both languages, to PNG files, off screen. CI
+  keeps them with each release build.
+- `CS2METAL_HOME=<dir>` points the app at another tree, such as a fake one for
+  trying the setup without touching a real installation.

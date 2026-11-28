@@ -62,8 +62,20 @@ What does not, yet:
 
 ## Install
 
-You need an Apple silicon Mac with about 80 GB free, and a Steam account. From a
-checkout of this repository:
+You need an Apple silicon Mac with macOS 14 or newer, about 80 GB free, and a
+Steam account.
+
+**The app.** Download `CS2Metal-<version>.dmg` from the
+[latest release](https://github.com/jhenrique09/cs2metal/releases/latest), open
+it, and drag **CS2 Metal** to Applications. Open it and follow it: it checks the
+Mac, installs Steam for macOS if needed, downloads the Linux build of the game
+from Steam's servers, and offers to add the game to your Steam library. After
+that, opening CS2 Metal brings the game and itself up to date and starts the
+game. Nothing else is needed: no Xcode, Rust, Vulkan SDK, or Docker. The first
+time, macOS may ask you to allow the app in System Settings, Privacy & Security.
+[docs/STANDALONE_APP.md](docs/STANDALONE_APP.md) describes what it does.
+
+**From a checkout**, to build everything yourself:
 
 ```bash
 ./install.sh
