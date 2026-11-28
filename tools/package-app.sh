@@ -1,0 +1,275 @@
+#!/usr/bin/env bash
+# Builds CS2 Metal.app, the standalone app that sets the game up, keeps it and
+# itself up to date, and starts it, and packs it into a disk image for a
+# GitHub release (.github/workflows/release.yml runs this).
+#
+#   tools/package-app.sh [--snapshots <dir>] [--skip-build]
+#
+# Output, in dist/:
+#   CS2 Metal.app
+#   CS2Metal-<version>.dmg      what people download
+#   CS2Metal-<version>.zip      what the app's updater downloads (ditto archive)
+#   SHA256SUMS
+#
+# What goes in the app:
+#   - the launcher (launcher/, Swift), arm64;
+#   - the Rosetta 2 host (x86_64-apple-darwin) and, if FEXCore is built
+#     (tools/fex-build.sh), the native host (aarch64-apple-darwin), each in its
+#     own bundle (tools/host-bundle.sh);
+#   - the guest's C library, checked against guest/glibc/SHA256SUMS;
+#   - from the Vulkan SDK: SDL3.framework, the Vulkan loader, MoltenVK, and
+#     vulkaninfo;
+#   - tools/low-preset.sh, the string tables, and the licences.
+# Nothing of Valve's is in it: the game, steamcmd, and the Steam runtime are
+# downloaded by the app on the player's Mac.
+#
+# Environment:
+#   VERSION                    the version (default: the newest v* tag, else 0.0.0-dev)
+#   CS2METAL_REPOSITORY        owner/name whose releases update the app (default:
+#                              GITHUB_REPOSITORY, else the origin remote)
+#   CS2METAL_REQUIRE_NATIVE=1  fail if the native host cannot be built
+#   CS2METAL_SIGN_IDENTITY     a "Developer ID Application" identity; without it the
+#                              app is signed ad hoc and macOS asks people to allow it
+#                              in System Settings the first time
+#   CS2METAL_NOTARY_PROFILE    a notarytool keychain profile: notarize and staple
+#   VULKAN_SDK, CS2METAL_GLIBC_FROM: as in build.sh
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+. "$root/tools/common.sh"
+cd "$root"
+
+snapshots=""
+skip_build=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --snapshots) snapshots="${2:?--snapshots needs a directory}"; shift ;;
+        --skip-build) skip_build=1 ;;
+        *) fail "unknown option $1 (see the top of tools/package-app.sh)" ;;
+    esac
+    shift
+done
+
+version="${VERSION:-}"
+if [ -z "$version" ]; then
+    version="$(git describe --tags --match 'v[0-9]*' --abbrev=0 2> /dev/null || echo v0.0.0-dev)"
+fi
+version="${version#v}"
+build_number="$(git rev-list --count HEAD 2> /dev/null || echo 1)"
+commit="$(git rev-parse --short HEAD 2> /dev/null || echo unknown)"
+repository="${CS2METAL_REPOSITORY:-${GITHUB_REPOSITORY:-}}"
+if [ -z "$repository" ]; then
+    repository="$(git remote get-url origin 2> /dev/null | sed -E 's#^(https://github.com/|git@github.com:)##; s#\.git$##')"
+fi
+case "$repository" in */*) ;; *) repository="" ;; esac
+
+sdk="$(vulkan_sdk)"
+[ -n "$sdk" ] && [ -f "$sdk/lib/libMoltenVK.dylib" ] || fail "no Vulkan SDK (set VULKAN_SDK or install it in ~/VulkanSDK)"
+sdl="$sdk/lib/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework"
+[ -d "$sdl" ] || fail "the Vulkan SDK has no universal SDL3.framework at $sdl"
+
+glibc="target/guest-glibc"
+matches() { (cd "$1" 2> /dev/null && shasum -a 256 -c --quiet "$root/guest/glibc/SHA256SUMS" > /dev/null 2>&1); }
+if ! matches "$glibc"; then
+    [ -n "${CS2METAL_GLIBC_FROM:-}" ] && matches "$CS2METAL_GLIBC_FROM" ||
+        fail "the guest's C library is not built (tools/guest-glibc.sh) or does not match guest/glibc/SHA256SUMS"
+    glibc="$CS2METAL_GLIBC_FROM"
+fi
+
+native=0
+if [ "$skip_build" = 0 ]; then
+    say "building the Rosetta 2 host"
+    rustup target list --installed | grep -qx x86_64-apple-darwin || rustup target add x86_64-apple-darwin
+    cargo build --release --target x86_64-apple-darwin -p cs2metal --locked
+    say "building the native host"
+    cargo build --release -p cs2metal --locked
+    say "building the launcher"
+    (cd launcher && swift build -c release --arch arm64 --product CS2Metal && swift build -c release --arch arm64 --product make-artwork)
+fi
+rosetta_bin="target/x86_64-apple-darwin/release/cs2metal"
+native_bin="target/release/cs2metal"
+[ -x "$rosetta_bin" ] || fail "no Rosetta 2 host at $rosetta_bin"
+# The arm64 build runs guest code only with FEXCore linked in.
+if [ -x "$native_bin" ] && [ "$(nm "$native_bin" 2> /dev/null | grep -c FEXCore)" -gt 0 ]; then
+    native=1
+elif [ "${CS2METAL_REQUIRE_NATIVE:-0}" = 1 ]; then
+    fail "the native host was built without FEXCore: run tools/fex-build.sh first"
+else
+    say "no FEXCore in the arm64 build: the app carries the Rosetta 2 host only"
+fi
+bin_path="$(cd launcher && swift build -c release --arch arm64 --show-bin-path)"
+launcher_bin="$bin_path/CS2Metal"
+artwork_bin="$bin_path/make-artwork"
+[ -x "$launcher_bin" ] || fail "the launcher is not built"
+
+dist="$root/dist"
+app="$dist/CS2 Metal.app"
+contents="$app/Contents"
+rm -rf "$app" "$dist/artwork"
+mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Frameworks" "$contents/Resources/guest" \
+    "$contents/Resources/vulkan/icd.d" "$contents/Resources/scripts" "$contents/Resources/licenses" "$dist/artwork"
+
+say "drawing the artwork"
+"$artwork_bin" "$dist/artwork" > /dev/null
+
+say "assembling $app ($version, $commit)"
+cp "$launcher_bin" "$contents/MacOS/CS2Metal"
+cp "$dist/artwork/AppIcon.icns" "$contents/Resources/AppIcon.icns"
+cp -R launcher/Resources/en.lproj launcher/Resources/pt-BR.lproj "$contents/Resources/"
+for library in ld-linux-x86-64.so.2 libc.so.6 libdl.so.2 libm.so.6 libpthread.so.0 librt.so.1; do
+    cp "$glibc/$library" "$contents/Resources/guest/"
+done
+install -m 755 tools/low-preset.sh "$contents/Resources/scripts/low-preset.sh"
+
+tools/host-bundle.sh "$contents/Helpers/cs2metal.app" "$rosetta_bin" "$version" local.cs2metal.host
+cp "$dist/artwork/AppIcon.icns" "$contents/Helpers/cs2metal.app/Contents/Resources/icon.icns"
+if [ "$native" = 1 ]; then
+    tools/host-bundle.sh "$contents/Helpers/cs2metal-native.app" "$native_bin" "$version" local.cs2metal.native
+    cp "$dist/artwork/AppIcon.icns" "$contents/Helpers/cs2metal-native.app/Contents/Resources/icon.icns"
+fi
+
+ditto "$sdl" "$contents/Frameworks/SDL3.framework"
+rm -rf "$contents/Frameworks/SDL3.framework/Headers" "$contents/Frameworks/SDL3.framework/Versions/Current/Headers" \
+    "$contents/Frameworks/SDL3.framework/Resources/CMake" "$contents/Frameworks/SDL3.framework/Versions/Current/Resources/CMake"
+cp "$sdk/lib/libvulkan.1.dylib" "$sdk/lib/libMoltenVK.dylib" "$contents/Frameworks/"
+cat > "$contents/Resources/vulkan/icd.d/MoltenVK_icd.json" << JSON
+{
+    "file_format_version": "1.0.0",
+    "ICD": {
+        "library_path": "../../../Frameworks/libMoltenVK.dylib",
+        "api_version": "1.4.0",
+        "is_portability_driver": true
+    }
+}
+JSON
+cp "$sdk/bin/vulkaninfo" "$contents/Helpers/vulkaninfo"
+install_name_tool -add_rpath @executable_path/../Frameworks "$contents/Helpers/vulkaninfo" 2> /dev/null || true
+
+cp LICENSE "$contents/Resources/licenses/cs2metal-GPL-3.0.txt"
+cp launcher/THIRD_PARTY.md "$contents/Resources/licenses/THIRD_PARTY.md"
+cp "$sdl/Resources/LICENSE.txt" "$contents/Resources/licenses/SDL3-zlib.txt"
+[ -f "$sdk/../Licenses/LICENSE.txt" ] && cp "$sdk/../Licenses/LICENSE.txt" "$contents/Resources/licenses/VulkanSDK.txt"
+fex_license="${CS2METAL_FEX_DIR:-$HOME/cs2-metal/src/fex-native}/FEX/LICENSE"
+[ "$native" = 1 ] && [ -f "$fex_license" ] && cp "$fex_license" "$contents/Resources/licenses/FEX-MIT.txt"
+
+cat > "$contents/Info.plist" << PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>CS2 Metal</string>
+    <key>CFBundleDisplayName</key><string>CS2 Metal</string>
+    <key>CFBundleIdentifier</key><string>local.cs2metal.launcher</string>
+    <key>CFBundleExecutable</key><string>CS2Metal</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleShortVersionString</key><string>$version</string>
+    <key>CFBundleVersion</key><string>$build_number</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleLocalizations</key><array><string>en</string><string>pt-BR</string></array>
+    <key>LSMinimumSystemVersion</key><string>14.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
+    <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+    <key>NSAppleEventsUsageDescription</key><string>CS2 Metal asks Steam to quit before it adds the game to Steam's library.</string>
+    <key>NSHumanReadableCopyright</key><string>Free software under the GPL-3.0. Not affiliated with Valve.</string>
+    <key>CS2MetalCommit</key><string>$commit</string>
+    <key>CS2MetalRepository</key><string>$repository</string>
+</dict>
+</plist>
+PLIST
+
+# Signs from the inside out: libraries, helpers, the hosts, then the app.
+identity="${CS2METAL_SIGN_IDENTITY:--}"
+sign() {
+    local entitlements="$1"
+    shift
+    if [ "$identity" = "-" ]; then
+        codesign --force --sign - --timestamp=none "$@"
+    else
+        codesign --force --sign "$identity" --timestamp --options runtime ${entitlements:+--entitlements "$entitlements"} "$@"
+    fi
+}
+say "signing ($([ "$identity" = "-" ] && echo "ad hoc" || echo "$identity"))"
+sign "" "$contents/Frameworks/libvulkan.1.dylib" "$contents/Frameworks/libMoltenVK.dylib"
+sign "" "$contents/Frameworks/SDL3.framework"
+sign launcher/packaging/host.entitlements "$contents/Helpers/vulkaninfo"
+for host in "$contents"/Helpers/*.app; do
+    sign launcher/packaging/host.entitlements "$host"
+done
+sign launcher/packaging/launcher.entitlements "$app"
+codesign --verify --deep --strict "$app"
+
+if [ -n "$snapshots" ]; then
+    say "rendering the screens to $snapshots"
+    "$contents/MacOS/CS2Metal" --snapshot "$snapshots"
+fi
+
+notarize() {
+    [ -n "${CS2METAL_NOTARY_PROFILE:-}" ] && [ "$identity" != "-" ] || return 0
+    say "notarizing $(basename "$1")"
+    xcrun notarytool submit "$1" --keychain-profile "$CS2METAL_NOTARY_PROFILE" --wait
+}
+
+zip="$dist/CS2Metal-$version.zip"
+dmg="$dist/CS2Metal-$version.dmg"
+rm -f "$zip" "$dmg"
+if [ -n "${CS2METAL_NOTARY_PROFILE:-}" ] && [ "$identity" != "-" ]; then
+    ditto -c -k --keepParent "$app" "$zip"
+    notarize "$zip"
+    xcrun stapler staple "$app"
+fi
+rm -f "$zip"
+ditto -c -k --keepParent "$app" "$zip"
+
+say "making the disk image"
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+ditto "$app" "$stage/CS2 Metal.app"
+ln -s /Applications "$stage/Applications"
+mkdir "$stage/.background"
+tiffutil -cathidpicheck "$dist/artwork/dmg-background.png" "$dist/artwork/dmg-background@2x.png" \
+    -out "$stage/.background/background.tiff" 2> /dev/null
+rw="$stage.rw.dmg"
+hdiutil create -quiet -volname "CS2 Metal" -srcfolder "$stage" -fs HFS+ -format UDRW -ov "$rw"
+mount="$(mktemp -d)"
+hdiutil attach -quiet -nobrowse -noverify -mountpoint "$mount" "$rw"
+# The window's layout is Finder's to write; where Finder cannot be asked (a
+# session without a desktop), the disk image works without it.
+osascript > /dev/null 2>&1 << APPLESCRIPT || say "Finder did not lay out the window; the disk image works without it"
+tell application "Finder"
+    set theDisk to disk (POSIX file "$mount" as alias)
+    open theDisk
+    set w to container window of theDisk
+    set current view of w to icon view
+    set toolbar visible of w to false
+    set statusbar visible of w to false
+    set bounds of w to {200, 120, 840, 520}
+    set o to icon view options of w
+    set arrangement of o to not arranged
+    set icon size of o to 112
+    set text size of o to 13
+    set background picture of o to file ".background:background.tiff" of theDisk
+    set position of item "CS2 Metal.app" of theDisk to {160, 190}
+    set position of item "Applications" of theDisk to {480, 190}
+    update theDisk without registering applications
+    delay 1
+    close w
+end tell
+APPLESCRIPT
+chflags hidden "$mount/.background" 2> /dev/null || true
+sync
+hdiutil detach -quiet "$mount" || hdiutil detach -quiet -force "$mount"
+hdiutil convert -quiet "$rw" -format ULMO -o "$dmg"
+rm -f "$rw"
+if [ "$identity" != "-" ]; then
+    codesign --force --sign "$identity" --timestamp "$dmg"
+    notarize "$dmg" && [ -n "${CS2METAL_NOTARY_PROFILE:-}" ] && xcrun stapler staple "$dmg"
+fi
+
+(cd "$dist" && shasum -a 256 "$(basename "$dmg")" "$(basename "$zip")" > SHA256SUMS)
+say "done: $(du -sh "$dmg" | cut -f1) disk image, $(du -sh "$app" | cut -f1) app"
+say "  $dmg"
+say "  $zip"

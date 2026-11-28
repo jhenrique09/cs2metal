@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  What the hosts need under the hardened runtime, which a Developer ID
+  signature turns on (tools/package-app.sh uses this file only then):
+  - JIT and unsigned executable memory: the native host's FEXCore writes the
+    code it translates; the Rosetta host maps the game's x86-64 code.
+  - Library validation off: the game loads Valve's steamclient.dylib and the
+    Steam overlay, which another developer signed.
+  - DYLD environment variables: the Steam overlay is inserted with
+    DYLD_INSERT_LIBRARIES, as Steam itself does.
+  - Audio input: voice chat.
+-->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.cs.allow-jit</key><true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
+    <key>com.apple.security.cs.disable-library-validation</key><true/>
+    <key>com.apple.security.cs.allow-dyld-environment-variables</key><true/>
+    <key>com.apple.security.device.audio-input</key><true/>
+</dict>
+</plist>
