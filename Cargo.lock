@@ -220,6 +220,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cs2metal-shimgen"
+version = "0.1.0"
+dependencies = [
+ "cs2metal-elf",
+ "iced-x86",
+ "tempfile",
+]
+
+[[package]]
 name = "cs2metal-vulkan"
 version = "0.1.0"
 dependencies = [

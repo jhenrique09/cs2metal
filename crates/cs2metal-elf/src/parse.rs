@@ -235,7 +235,8 @@ fn parse_dynamic(r: &Reader<'_>, map: &AddressMap<'_>, tags: &Tags, elf: &mut El
             let at = offset_of(base, index, SYM_SIZE)?;
             let info = r.u8(at + 4)?;
             let name = string(u64::from(r.u32(at)?))?;
-            let defined = r.u16(at + 6)? != SHN_UNDEF;
+            let section = r.u16(at + 6)?;
+            let defined = section != SHN_UNDEF;
             let version = match versym {
                 Some(v) => versions.resolve(r.u16(offset_of(v, index, 2)?)?, defined),
                 None => None,
@@ -249,6 +250,7 @@ fn parse_dynamic(r: &Reader<'_>, map: &AddressMap<'_>, tags: &Tags, elf: &mut El
                 value: r.u64(at + 8)?,
                 size: r.u64(at + 16)?,
                 version,
+                section,
             });
         }
     }
