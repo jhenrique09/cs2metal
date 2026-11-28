@@ -17,15 +17,17 @@ if [ -f "$target/macOS/lib/libMoltenVK.dylib" ]; then
 fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-curl -fL --retry 5 -o "$work/sdk.zip" "https://sdk.lunarg.com/sdk/download/$version/mac/vulkansdk-macos-$version.zip"
+curl -fsSL --retry 5 -o "$work/sdk.zip" "https://sdk.lunarg.com/sdk/download/$version/mac/vulkansdk-macos-$version.zip"
 ditto -x -k "$work/sdk.zip" "$work/unpacked"
-installer="$(find "$work/unpacked" -maxdepth 3 -path '*.app/Contents/MacOS/*' -type f | head -1)"
+installer="$(find "$work/unpacked" -maxdepth 4 -path '*.app/Contents/MacOS/*' -type f | head -1)"
 [ -n "$installer" ] || {
     echo "install-vulkan-sdk: no installer in the archive" >&2
     exit 1
 }
+# Not the "usr" component, which copies into /usr/local and needs an
+# administrator: the app takes what it carries from the SDK's own tree.
 "$installer" --root "$target" --accept-licenses --default-answer --confirm-command install \
-    com.lunarg.vulkan.core com.lunarg.vulkan.usr com.lunarg.vulkan.sdl2
+    com.lunarg.vulkan.core com.lunarg.vulkan.sdl2
 for file in macOS/lib/libMoltenVK.dylib macOS/lib/libvulkan.1.dylib macOS/bin/vulkaninfo \
     macOS/lib/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework/SDL3; do
     [ -e "$target/$file" ] || {
