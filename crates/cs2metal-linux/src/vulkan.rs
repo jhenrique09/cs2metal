@@ -17,7 +17,7 @@ use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_char};
 use std::sync::Mutex;
 
-use cs2metal_loader::Bridge;
+use crate::bridge::Bridge;
 
 /// The private system call the shim makes.
 pub(crate) const BIND_VULKAN: u64 = 0x4353_0003;

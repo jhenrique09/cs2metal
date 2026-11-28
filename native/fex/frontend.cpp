@@ -78,6 +78,10 @@ struct Thread {
     mach_port_t port;
     pthread_t pthread;
     std::atomic<uint64_t> probe_pc;
+    uint64_t stuck_pc, stuck_far, stuck_esr;
+    uint64_t failed_pc;
+    int failed_probes;
+    int stuck_samples;
     uint8_t *callret;
     FEXCore::Core::CPUState::gdt_segment gdt[32];
     bool leaving;
@@ -231,6 +235,7 @@ void destroy_thread(Thread *t) {
 }
 
 struct sigaction g_prev_bus_action, g_prev_segv_action;
+void on_where(int, siginfo_t *, void *);
 std::atomic<uint64_t> g_bus_fixed, g_bus_other, g_bus_probes;
 
 // The signal the alignment watch sends; see align_watch.
@@ -244,8 +249,12 @@ void on_sigbus(int sig, siginfo_t *si, void *ucv) {
     auto *uc = (ucontext_t *)ucv;
     if (t && uc) {
         auto *mc = uc->uc_mcontext;
-        const uint64_t pc = mc->__ss.__pc, esr = mc->__es.__esr;
+        const uint64_t pc = mc->__ss.__pc;
         if (sig == ALIGN_PROBE && t->probe_pc.exchange(0) != pc) return;
+        // A probe's own context holds the exception of its delivery, not the
+        // fault: the watch recorded that.
+        const uint64_t esr = sig == ALIGN_PROBE ? t->stuck_esr : mc->__es.__esr;
+        t->stuck_pc = 0;
         if (g_ctx->IsAddressInCodeBuffer(t->fex, pc) && (esr & 0x3f) == 0x21) {
             auto moved = FEXCore::ArchHelpers::Arm64::HandleUnalignedAccess(
                 t->fex, FEXCore::ArchHelpers::Arm64::UnalignedHandlerType::HalfBarrier, pc, (uint64_t *)&mc->__ss.__x[0]);
@@ -256,8 +265,42 @@ void on_sigbus(int sig, siginfo_t *si, void *ucv) {
             }
         }
     }
-    if (sig == ALIGN_PROBE) return;
+    if (sig == ALIGN_PROBE) {
+        // The kernel keeps retrying a fault FEXCore cannot mend: a guest access
+        // to memory it may not touch, which on Linux is the guest's SIGSEGV.
+        // The guest's handlers are not run (as on the Rosetta host): report it
+        // and end the process, as an unhandled SIGSEGV would. A probe that
+        // finds nothing to mend may have come from an exception long past, so
+        // only the third at the same instruction is taken for one.
+        if (t && uc) {
+            const uint64_t pc = uc->uc_mcontext->__ss.__pc;
+            if (t->failed_pc != pc) {
+                t->failed_pc = pc;
+                t->failed_probes = 0;
+            }
+            if (++t->failed_probes < 3) {
+                t->stuck_pc = 0;
+                return;
+            }
+            char line[192];
+            int n = snprintf(line, sizeof line,
+                             "cs2metal: fatal fault in guest code, address %#llx, esr %#llx, host instruction %08x\n",
+                             (unsigned long long)t->stuck_far, (unsigned long long)t->stuck_esr,
+                             *(const uint32_t *)uc->uc_mcontext->__ss.__pc);
+            write(2, line, n);
+            on_where(sig, si, ucv);
+        }
+        signal(SIGABRT, SIG_DFL);
+        abort();
+    }
     g_bus_other++;
+    if (t && uc) {
+        char line[96];
+        int n = snprintf(line, sizeof line, "cs2metal: fatal signal %d in guest code, address %#llx\n", sig,
+                         (unsigned long long)(uintptr_t)si->si_addr);
+        write(2, line, n);
+        on_where(sig, si, ucv);
+    }
     const struct sigaction &prev = sig == SIGBUS ? g_prev_bus_action : g_prev_segv_action;
     if (prev.sa_flags & SA_SIGINFO && prev.sa_sigaction) {
         prev.sa_sigaction(sig, si, ucv);
@@ -278,7 +321,7 @@ void on_sigbus(int sig, siginfo_t *si, void *ucv) {
 // SIGBUS would have reached.
 void *align_watch(void *) {
     const char *period = getenv("CS2METAL_ALIGN_WATCH_US");
-    const useconds_t us = period ? (useconds_t)atoi(period) : 1000;
+    const useconds_t us = period ? (useconds_t)atoi(period) : 4000;
     for (;;) {
         usleep(us);
         std::scoped_lock lk(g_threads_lock);
@@ -287,7 +330,7 @@ void *align_watch(void *) {
             arm_exception_state64_t es;
             mach_msg_type_number_t n = ARM_EXCEPTION_STATE64_COUNT;
             if (thread_get_state(t->port, ARM_EXCEPTION_STATE64, (thread_state_t)&es, &n) != KERN_SUCCESS) continue;
-            if (((es.__esr >> 26) & 0x3f) != 0x24 || (es.__esr & 0x3f) != 0x21) continue;
+            if (((es.__esr >> 26) & 0x3f) != 0x24) continue;  // a data abort from user code
             arm_thread_state64_t ts;
             n = ARM_THREAD_STATE64_COUNT;
             if (thread_get_state(t->port, ARM_THREAD_STATE64, (thread_state_t)&ts, &n) != KERN_SUCCESS) continue;
@@ -297,6 +340,26 @@ void *align_watch(void *) {
             const uint32_t insn = *(const uint32_t *)pc;
             // Load/store class (op0 x1x0) only.
             if ((insn & 0x0a000000) != 0x08000000) continue;
+            // Any other data abort the kernel keeps retrying, a guest access to
+            // memory it may not touch, shows as a thread that stays on the
+            // instruction: three samples in a row.
+            // The exception state is the thread's last exception, which may be
+            // long past: a thread is stuck only while it stays on the
+            // instruction with the same fault address. One that takes page
+            // faults as it goes, reading a file it mapped, shows a data abort
+            // too, but at a new address each time. An alignment fault is
+            // looked at after two samples, any other after three.
+            const int needed = (es.__esr & 0x3f) == 0x21 ? 2 : 3;
+            if (t->stuck_pc == pc && t->stuck_far == es.__far) {
+                if (++t->stuck_samples < needed) continue;
+            } else {
+                t->stuck_pc = pc;
+                t->stuck_far = es.__far;
+                t->stuck_samples = 1;
+                continue;
+            }
+            t->stuck_far = es.__far;
+            t->stuck_esr = es.__esr;
             t->probe_pc.store(pc);
             g_bus_probes++;
             pthread_kill(t->pthread, ALIGN_PROBE);
@@ -344,7 +407,139 @@ void on_where(int, siginfo_t *, void *ucv) {
     write(2, line, strlen(line));
 }
 
+// ---- Calls from native code into guest code ----
+//
+// A native library calls a guest callback through one of 4096 trampolines,
+// assembled below: trampoline i puts i in x16 and branches to the dispatcher,
+// which saves the argument registers and calls cs2fex_trampoline_entry. That
+// runs the guest function nested in the guest thread that is in a host call on
+// this host thread, as a FEXCore thread of its own (a level), with the
+// arguments moved from AAPCS64 to the x86-64 System V convention, and its
+// return address the HLT stub, where FEXCore leaves ExecuteThread.
+
+constexpr size_t TRAMPOLINES = 4096;
+std::atomic<uint64_t> g_trampoline_targets[TRAMPOLINES];
+std::atomic<size_t> g_trampolines_used;
+thread_local std::vector<Thread *> *t_levels;
+
+uint64_t call_guest(uint64_t rip, const uint64_t *ints, const __uint128_t *floats, uint64_t *rdx, __uint128_t *xmm0, __uint128_t *xmm1) {
+    Thread *outer = t_thread;
+    if (!outer) {
+        fprintf(stderr, "cs2metal: a host thread without guest state called the guest function %#llx\n", (unsigned long long)rip);
+        abort();
+    }
+    if (!t_levels) t_levels = new std::vector<Thread *>();
+    Thread *t = nullptr;
+    for (Thread *l : *t_levels)
+        if (l != outer && !l->leaving && l->status == 1) { t = l; break; }
+    if (!t) {
+        t = new_thread();
+        t->port = pthread_mach_thread_np(pthread_self());
+        t->pthread = pthread_self();
+        t_levels->push_back(t);
+    }
+    t->status = 0;  // in use
+    auto &O = outer->fex->CurrentFrame->State;
+    auto &S = t->fex->CurrentFrame->State;
+    S.fs_cached = O.fs_cached;
+    S.gs_cached = O.gs_cached;
+    // Below the outer guest frame and its red zone, 16-byte aligned for the
+    // callee: return address at rsp, the seventh and eighth arguments above it.
+    uint64_t sp = ((O.gregs[REG_RSP] - 512) & ~0xfULL) - 24;
+    ((uint64_t *)sp)[0] = g_stubs + STUB_HLT;
+    ((uint64_t *)sp)[1] = ints[6];
+    ((uint64_t *)sp)[2] = ints[7];
+    S.gregs[REG_RSP] = sp;
+    S.gregs[REG_RDI] = ints[0];
+    S.gregs[REG_RSI] = ints[1];
+    S.gregs[REG_RDX] = ints[2];
+    S.gregs[REG_RCX] = ints[3];
+    S.gregs[REG_R8] = ints[4];
+    S.gregs[REG_R9] = ints[5];
+    S.gregs[REG_RAX] = 8;  // vector registers used, as for a variadic callee
+    S.rip = rip;
+    __uint128_t lo[16], hi[16];
+    g_ctx->ReconstructXMMRegisters(t->fex, lo, hi);
+    for (int i = 0; i < 8; i++) lo[i] = floats[i];
+    g_ctx->SetXMMRegistersFromState(t->fex, lo, hi);
+    S.callret_sp = (uint64_t)t->fex->CallRetStackBase + CALLRET_SIZE / 4;
+    t_thread = t;
+    g_ctx->ExecuteThread(t->fex);
+    t_thread = outer;
+    g_ctx->ReconstructXMMRegisters(t->fex, lo, hi);
+    *rdx = S.gregs[REG_RDX];
+    *xmm0 = lo[0];
+    *xmm1 = lo[1];
+    t->status = 1;  // free
+    return S.gregs[REG_RAX];
+}
+
 }  // namespace
+
+extern "C" uint64_t cs2fex_trampoline_entry(uint64_t id, uint64_t *ints, __uint128_t *floats) {
+    const uint64_t rip = id < TRAMPOLINES ? g_trampoline_targets[id].load() : 0;
+    uint64_t rdx = 0;
+    __uint128_t x0 = 0, x1 = 0;
+    const uint64_t rax = call_guest(rip, ints, floats, &rdx, &x0, &x1);
+    ints[1] = rdx;
+    floats[0] = x0;
+    floats[1] = x1;
+    return rax;
+}
+
+__asm__(R"(
+    .text
+    .p2align 2
+_cs2fex_dispatch:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    sub sp, sp, #192
+    stp x0, x1, [sp, #0]
+    stp x2, x3, [sp, #16]
+    stp x4, x5, [sp, #32]
+    stp x6, x7, [sp, #48]
+    stp q0, q1, [sp, #64]
+    stp q2, q3, [sp, #96]
+    stp q4, q5, [sp, #128]
+    stp q6, q7, [sp, #160]
+    mov x0, x16
+    mov x1, sp
+    add x2, sp, #64
+    bl _cs2fex_trampoline_entry
+    ldr x1, [sp, #8]
+    ldp q0, q1, [sp, #64]
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+
+    .globl _cs2fex_trampolines
+    .p2align 3
+_cs2fex_trampolines:
+    .set cs2fex_i, 0
+    .rept 4096
+    movz x16, #(cs2fex_i)
+    b _cs2fex_dispatch
+    .set cs2fex_i, cs2fex_i + 1
+    .endr
+)");
+
+extern "C" char cs2fex_trampolines[];
+
+extern "C" {
+
+// A native function pointer that, called by native code on a thread that is in
+// a host call, runs the guest function at rip. 0 when the 4096 are used up.
+uint64_t cs2fex_guest_trampoline(uint64_t rip) {
+    const size_t n = g_trampolines_used.load();
+    for (size_t i = 0; i < n; i++)
+        if (g_trampoline_targets[i].load() == rip) return (uint64_t)(cs2fex_trampolines + 8 * i);
+    const size_t i = g_trampolines_used.fetch_add(1);
+    if (i >= TRAMPOLINES) return 0;
+    g_trampoline_targets[i].store(rip);
+    return (uint64_t)(cs2fex_trampolines + 8 * i);
+}
+
+}  // extern "C"
 
 extern "C" {
 

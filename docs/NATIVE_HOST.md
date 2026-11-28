@@ -5,8 +5,9 @@
 Current on the `native` branch, as built on 28 November 2026, by the
 [native route decision](NATIVE_ROUTE_DECISION.md). It runs every Linux fixture
 (`apps/cs2metal/tests/exec.rs`) with the same output as on Linux, in an arm64
-process with no Rosetta. The game's bridges (SDL, Vulkan, Steam) are not yet
-ported, so the game itself does not run on it yet.
+process with no Rosetta, and the game's three bridges bind to the native arm64
+SDL 3, Vulkan loader with MoltenVK, and Steam client library; see the record of
+the first native boots for how far the game gets.
 
 ## What it is
 
@@ -62,6 +63,24 @@ to `v7`. Results come back from `x0`, `x1`, `v0`, and `v1`. That serves every
 function whose arguments are scalars and pointers, eight or fewer of each class (or
 more, when each extra one takes eight bytes), and that is not variadic.
 
+## The bridges
+
+The SDL, Vulkan, and Steam bridges are the Rosetta host's, through
+`crate::bridge::Bridge`, which makes host call entries on this host:
+
+- Each bound function is a host call entry to the native library's function.
+- A Steam interface object reaches the guest as a proxy, `[vtable, object]`,
+  whose vtable's slots are host call entries that read the real object's method
+  at the time of the call and pass the real object as `this`.
+- A callback the guest hands to a native library (an SDL event watch or log
+  output, a Vulkan debug messenger) is one of 4096 FEXCore trampolines: native
+  code that runs the guest function nested in the guest thread that is in a host
+  call, as a FEXCore thread of its own, its arguments moved back to the x86-64
+  convention.
+- Vulkan commands are not recorded on the guest's side: the recording functions
+  are host code that only the Rosetta host's guest can call directly. Each
+  command is a host call.
+
 ## Two things macOS does that a translator must know
 
 Both measured on an M1 Max with macOS 27.2.1, 28 November 2026.
@@ -87,6 +106,7 @@ Both measured on an M1 Max with macOS 27.2.1, 28 November 2026.
 | --- | --- |
 | `CS2METAL_MAPS=1` | Each file mapping, and whether it was copied |
 | `CS2METAL_TRACE=1` | Every system call, as on the Rosetta host |
+| `CS2METAL_HOSTCALL_TRACE=1` | Every host call: the native function's symbol, its first six arguments, the guest's return address, and the result |
 | `SIGUSR2` | Where each interrupted guest thread is: its guest `rip`, its registers, and the alignment counters; `CS2METAL_WHERE_CODE=1` adds the host instructions around it |
 | `CS2METAL_FEX_LOG=1` | FEXCore's own messages |
 | `FEX_<OPTION>=value` | Any FEXCore option, as FEX's own frontends take them: `FEX_TSOENABLED=0`, `FEX_MULTIBLOCK=0` |

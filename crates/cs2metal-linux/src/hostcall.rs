@@ -20,25 +20,80 @@
 
 use std::sync::Mutex;
 
-/// A native function a guest entry reaches.
+/// What a guest entry calls.
 #[derive(Debug, Clone, Copy)]
-struct Target {
-    address: u64,
+pub(crate) enum Target {
+    /// A native function.
+    Function(u64),
+    /// Method `n` of the native C++ object a guest proxy holds in its second
+    /// word: the proxy arrives as the first argument (`this`) and the real
+    /// object takes its place.
+    ProxySlot(u64),
 }
 
-static TARGETS: Mutex<Vec<Target>> = Mutex::new(Vec::new());
+#[derive(Debug, Clone, Copy)]
+struct Entry {
+    target: Target,
+    /// Whether the return fixup applies to what it returns.
+    fixed: bool,
+}
+
+static ENTRY_TARGETS: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+
+/// Rewrites what a fixed entry's function returns before the guest sees it:
+/// the Steam bridge turns native interface pointers into guest proxies.
+static FIXUP: Mutex<Option<extern "C" fn(u64) -> u64>> = Mutex::new(None);
+
+/// Installs the return fixup of fixed entries.
+pub(crate) fn set_return_fixup(fixup: extern "C" fn(u64) -> u64) {
+    if let Ok(mut f) = FIXUP.lock() {
+        *f = Some(fixup);
+    }
+}
 
 /// The guest memory the entries are written to, and how much of it is used.
 static ENTRIES: Mutex<(u64, u64)> = Mutex::new((0, 0));
-const ENTRY_SIZE: u64 = 32;
 const ENTRIES_SIZE: u64 = 1 << 22;
 
 /// Makes a guest entry that calls `address`, a native function, and returns
 /// its guest address; 0 when guest memory for it could not be had.
 pub(crate) fn entry(address: u64) -> u64 {
-    let Ok(mut targets) = TARGETS.lock() else {
+    make(Target::Function(address), false)
+}
+
+/// Makes a guest entry for `target`, with the return fixup when `fixed`.
+pub(crate) fn make(target: Target, fixed: bool) -> u64 {
+    let Ok(mut targets) = ENTRY_TARGETS.lock() else {
         return 0;
     };
+    let id = targets.len() as u64;
+    let mut code = Vec::with_capacity(24);
+    code.extend([0x49, 0xbb]); // movabs r11, id
+    code.extend(id.to_le_bytes());
+    code.extend([0xff, 0x25, 0, 0, 0, 0]); // jmp qword ptr [rip], then the address
+    code.extend(cs2metal_fex::hostcall_stub().to_le_bytes());
+    let at = place(&code);
+    if at != 0 {
+        targets.push(Entry { target, fixed });
+    }
+    at
+}
+
+/// Guest code that adds one to the 64-bit word at `counter` and goes on to
+/// `entry` with every argument as the caller left it: for a trace that counts
+/// calls. It changes only `r11` and the flags, which no call preserves.
+pub(crate) fn counted(entry: u64, counter: u64) -> u64 {
+    let mut code = Vec::with_capacity(32);
+    code.extend([0x49, 0xbb]); // movabs r11, counter
+    code.extend(counter.to_le_bytes());
+    code.extend([0xf0, 0x49, 0xff, 0x03]); // lock inc qword ptr [r11]
+    code.extend([0xff, 0x25, 0, 0, 0, 0]); // jmp qword ptr [rip], then entry
+    code.extend(entry.to_le_bytes());
+    place(&code)
+}
+
+/// Copies `code` into the entries' guest memory; its address, or 0.
+fn place(code: &[u8]) -> u64 {
     let Ok(mut entries) = ENTRIES.lock() else {
         return 0;
     };
@@ -50,22 +105,13 @@ pub(crate) fn entry(address: u64) -> u64 {
         }
         *entries = (at as u64, 0);
     }
-    if entries.1 + ENTRY_SIZE > ENTRIES_SIZE {
+    let size = (code.len() as u64).div_ceil(32) * 32;
+    if entries.1 + size > ENTRIES_SIZE {
         return 0;
     }
-    let id = targets.len() as u64;
-    targets.push(Target { address });
     let at = entries.0 + entries.1;
-    entries.1 += ENTRY_SIZE;
-    let mut code = [0x90u8; ENTRY_SIZE as usize];
-    // mov r11, imm64
-    code[0] = 0x49;
-    code[1] = 0xbb;
-    code[2..10].copy_from_slice(&id.to_le_bytes());
-    // jmp qword ptr [rip + 0], then the target
-    code[10..16].copy_from_slice(&[0xff, 0x25, 0, 0, 0, 0]);
-    code[16..24].copy_from_slice(&cs2metal_fex::hostcall_stub().to_le_bytes());
-    // SAFETY: the entry lies in the guest memory mapped above, writable.
+    entries.1 += size;
+    // SAFETY: inside the entries' guest memory, writable, and not yet given out.
     unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), at as *mut u8, code.len()) };
     at
 }
@@ -74,11 +120,11 @@ pub(crate) fn entry(address: u64) -> u64 {
 /// in FEXCore's order, and its sixteen xmm registers.
 pub(crate) fn call(id: u64, regs: *mut u64, xmm: *mut u128) {
     use cs2metal_fex::reg;
-    let target = TARGETS
+    let entry = ENTRY_TARGETS
         .lock()
         .ok()
         .and_then(|t| t.get(id as usize).copied());
-    let Some(target) = target else {
+    let Some(entry) = entry else {
         eprintln!("cs2metal: a guest entry called host call {id}, which does not exist");
         std::process::abort();
     };
@@ -108,9 +154,45 @@ pub(crate) fn call(id: u64, regs: *mut u64, xmm: *mut u128) {
     }
     let mut floats = [0u128; 8];
     floats.copy_from_slice(&vec[..8]);
-    // SAFETY: target.address is the native function this entry was made for.
-    let (r0, r1, v0, v1) = unsafe { native_call(target.address, &ints, &floats) };
-    gpr[reg::RAX] = r0;
+    let address = match entry.target {
+        Target::Function(address) => address,
+        Target::ProxySlot(n) => {
+            // SAFETY: a guest proxy is [vtable, real object] and the real
+            // object's first word is its vtable, as the Steam bridge made them.
+            unsafe {
+                let real = std::ptr::read_unaligned((ints[0] + 8) as *const u64);
+                ints[0] = real;
+                let vtable = std::ptr::read_unaligned(real as *const u64);
+                std::ptr::read_unaligned((vtable + 8 * n) as *const u64)
+            }
+        }
+    };
+    let traced = tracing();
+    if traced {
+        eprintln!(
+            "cs2metal: host call {} ({:#x}, {:#x}, {:#x}, {:#x}, {:#x}, {:#x}) from {:#x}",
+            name(address),
+            ints[0],
+            ints[1],
+            ints[2],
+            ints[3],
+            ints[4],
+            ints[5],
+            // SAFETY: the return address at the top of the guest's stack.
+            unsafe { std::ptr::read_unaligned(sp as *const u64) }
+        );
+    }
+    // SAFETY: address is the native function this entry was made for.
+    let (r0, r1, v0, v1) = unsafe { native_call(address, &ints, &floats) };
+    if traced {
+        eprintln!("cs2metal:   = {r0:#x}");
+    }
+    let fixup = if entry.fixed {
+        FIXUP.lock().ok().and_then(|f| *f)
+    } else {
+        None
+    };
+    gpr[reg::RAX] = fixup.map_or(r0, |f| f(r0));
     gpr[reg::RDX] = r1;
     vec[0] = v0;
     vec[1] = v1;
@@ -172,4 +254,30 @@ unsafe fn native_call(target: u64, ints: &[u64; 16], floats: &[u128; 8]) -> (u64
 #[cfg(not(target_arch = "aarch64"))]
 unsafe fn native_call(_: u64, _: &[u64; 16], _: &[u128; 8]) -> (u64, u64, u128, u128) {
     (0, 0, 0, 0)
+}
+
+/// Whether `CS2METAL_HOSTCALL_TRACE` asks for every host call to be logged.
+fn tracing() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("CS2METAL_HOSTCALL_TRACE").is_some())
+}
+
+/// The symbol a native function is known by, for the trace.
+fn name(address: u64) -> String {
+    // SAFETY: Dl_info is plain data; dladdr only reads the loader's tables.
+    let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
+    // SAFETY: as above.
+    if unsafe { libc::dladdr(address as *const libc::c_void, &mut info) } != 0
+        && !info.dli_sname.is_null()
+    {
+        // SAFETY: dladdr gave a C string.
+        let symbol = unsafe { std::ffi::CStr::from_ptr(info.dli_sname) }.to_string_lossy();
+        let offset = address.wrapping_sub(info.dli_saddr as u64);
+        return if offset == 0 {
+            symbol.into_owned()
+        } else {
+            format!("{symbol}+{offset:#x}")
+        };
+    }
+    format!("{address:#x}")
 }

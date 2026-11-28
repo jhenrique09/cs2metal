@@ -69,6 +69,7 @@ mod imp {
         fn cs2fex_invalidate(addr: u64, len: u64);
         fn cs2fex_pc_in_code(pc: u64) -> i32;
         fn cs2fex_guest_rip(pc: u64) -> u64;
+        fn cs2fex_guest_trampoline(rip: u64) -> u64;
     }
 
     pub fn init(syscall: SyscallHandler, host: HostcallHandler) -> bool {
@@ -115,6 +116,10 @@ mod imp {
         // SAFETY: as above.
         unsafe { cs2fex_guest_rip(pc) }
     }
+    pub fn guest_trampoline(rip: u64) -> u64 {
+        // SAFETY: only records rip in the frontend's table.
+        unsafe { cs2fex_guest_trampoline(rip) }
+    }
 }
 
 #[cfg(not(cs2metal_fex))]
@@ -147,6 +152,9 @@ mod imp {
         false
     }
     pub fn guest_rip(_: u64) -> u64 {
+        0
+    }
+    pub fn guest_trampoline(_: u64) -> u64 {
         0
     }
 }
@@ -215,4 +223,12 @@ pub fn pc_in_code(pc: u64) -> bool {
 /// The guest `rip` that a host `pc` in translated code stands for.
 pub fn guest_rip(pc: u64) -> u64 {
     imp::guest_rip(pc)
+}
+
+/// A native function pointer that runs the guest function at `rip` when native
+/// code calls it on a thread that is in a host call: a callback a guest hands to
+/// a native library. Its arguments are moved from AAPCS64 to the x86-64 System
+/// V convention as host calls move them the other way. 0 when none is left.
+pub fn guest_trampoline(rip: u64) -> u64 {
+    imp::guest_trampoline(rip)
 }

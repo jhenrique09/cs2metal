@@ -158,11 +158,14 @@ fn host_prot(prot: u8) -> libc::c_int {
 }
 
 /// Sets each host page in `[start, end)` to the union of its guest pages'
-/// protections, and unmaps those that no guest page holds any more.
-fn settle(map: &Map, start: u64, end: u64) {
-    let mut page = down(start, HOST_PAGE);
-    while page < end {
-        // SAFETY: host pages of the guest's own memory, which this module owns.
+/// protections, and unmaps those that no guest page holds any more. The host
+/// pages wholly inside the range all hold what the change just made, `inside`
+/// (a protection, or `None` for unmapped), and are set with one call; only the
+/// two at the edges are looked at one by one. A range of a gigabyte is two
+/// lookups and three system calls, not sixty-five thousand.
+fn settle(map: &Map, start: u64, end: u64, inside: Option<u8>) {
+    let one = |page: u64| {
+        // SAFETY: a host page of the guest's own memory, which this module owns.
         unsafe {
             match map.host_prot(page) {
                 Some(p) => {
@@ -173,7 +176,46 @@ fn settle(map: &Map, start: u64, end: u64) {
                 }
             }
         }
-        page += HOST_PAGE;
+    };
+    let first = down(start, HOST_PAGE);
+    let last = up(end, HOST_PAGE);
+    let (inner_lo, inner_hi) = (up(start, HOST_PAGE), down(end, HOST_PAGE));
+    if inner_lo >= inner_hi {
+        let mut page = first;
+        while page < last {
+            one(page);
+            page += HOST_PAGE;
+        }
+        return;
+    }
+    if first < inner_lo {
+        one(first);
+    }
+    if inner_hi < last {
+        one(inner_hi);
+    }
+    let len = (inner_hi - inner_lo) as usize;
+    // SAFETY: host pages wholly inside the guest range just changed.
+    unsafe {
+        match inside {
+            Some(p) => {
+                libc::mprotect(inner_lo as *mut _, len, host_prot(p));
+            }
+            None => {
+                libc::munmap(inner_lo as *mut _, len);
+            }
+        }
+    }
+}
+
+/// Drops FEXCore's translations of the guest code in `[start, end)`: the parts
+/// mapped executable, the only ones it can have translated.
+fn invalidate_code(map: &Map, start: u64, end: u64) {
+    for (s, e, p) in map.overlapping(start, end) {
+        if p & PROT_EXEC != 0 {
+            let (s, e) = (s.max(start), e.min(end));
+            crate::native::invalidate(s, e - s);
+        }
     }
 }
 
@@ -276,15 +318,17 @@ pub(crate) fn mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: i64, offset: 
         if flags & flag::FIXED_NOREPLACE != 0 && map.any(addr, addr + len) {
             return EEXIST;
         }
-        // A host file mapping must not reach past the end of the file, where
-        // its pages would fault instead of reading as zero, as the guest's do
-        // up to the end of its last page.
+        // A host file mapping must not reach past the host page that holds the
+        // end of the file: pages wholly beyond it fault, where the guest's 4 KiB
+        // pages up to the end of the last one read as zero. The page holding the
+        // end reads as zero past it, on both.
         let within_file = anonymous || {
             // SAFETY: fstat writes into the zeroed struct.
             let mut st: libc::stat = unsafe { std::mem::zeroed() };
             // SAFETY: as above.
             (unsafe { libc::fstat(fd, &mut st) } == 0)
-                && u64::try_from(st.st_size).is_ok_and(|size| offset + up(len, HOST_PAGE) <= size)
+                && u64::try_from(st.st_size)
+                    .is_ok_and(|size| offset + up(len, HOST_PAGE) <= up(size, HOST_PAGE))
         };
         let direct = (!fixed
             || (addr % HOST_PAGE == 0
@@ -293,6 +337,9 @@ pub(crate) fn mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: i64, offset: 
             && (anonymous || (offset % HOST_PAGE == 0 && within_file));
         if shared && !direct {
             // A shared mapping cannot be a copy.
+            eprintln!(
+                "cs2metal: a shared mapping of {len:#x} bytes at offset {offset:#x} does not fit 16 KiB pages"
+            );
             return EINVAL;
         }
         let at = if direct {
@@ -376,9 +423,9 @@ pub(crate) fn mmap(addr: u64, len: u64, prot: u64, flags: u64, fd: i64, offset: 
                 );
             }
         }
-        crate::native::invalidate(at, len);
+        invalidate_code(map, at, at + len);
         map.insert(at, at + len, prot);
-        settle(map, at, at + len);
+        settle(map, at, at + len, Some(prot));
         at as i64
     })
 }
@@ -390,9 +437,9 @@ pub(crate) fn munmap(addr: u64, len: u64) -> i64 {
     }
     let len = up(len, GUEST_PAGE);
     with_map(|map| {
+        invalidate_code(map, addr, addr + len);
         map.remove(addr, addr + len);
-        crate::native::invalidate(addr, len);
-        settle(map, addr, addr + len);
+        settle(map, addr, addr + len, None);
         0
     })
 }
@@ -408,14 +455,9 @@ pub(crate) fn mprotect(addr: u64, len: u64, prot: u64) -> i64 {
         if !map.covers(addr, addr + len) {
             return ENOMEM;
         }
-        let code = map
-            .overlapping(addr, addr + len)
-            .any(|(_, _, p)| p & PROT_EXEC != 0);
+        invalidate_code(map, addr, addr + len);
         map.insert(addr, addr + len, prot);
-        if code || prot & PROT_EXEC != 0 {
-            crate::native::invalidate(addr, len);
-        }
-        settle(map, addr, addr + len);
+        settle(map, addr, addr + len, Some(prot));
         0
     })
 }

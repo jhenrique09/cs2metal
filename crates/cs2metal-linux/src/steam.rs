@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Mutex;
 
-use cs2metal_loader::{Bridge, set_return_fixup};
+use crate::bridge::{Bridge, set_return_fixup};
 
 /// The private system call the shim makes.
 pub(crate) const BIND_STEAM: u64 = 0x4353_0001;

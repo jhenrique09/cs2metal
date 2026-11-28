@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Mutex;
 
-use cs2metal_loader::Bridge;
+use crate::bridge::Bridge;
 
 /// The private system call the shim makes.
 pub(crate) const BIND_SDL: u64 = 0x4353_0002;
@@ -85,6 +85,10 @@ pub(crate) fn vulkan_sdk() -> Option<String> {
 /// Whether the calling host thread runs a guest thread, so that a guest callback
 /// can run on it.
 fn has_guest() -> bool {
+    if crate::native::available() {
+        // A host thread in a host call from guest code.
+        return !cs2metal_fex::regs().is_null();
+    }
     crate::syscall::BLOCK.with(|b| b.try_borrow().is_ok_and(|b| b.is_some()))
 }
 

@@ -80,7 +80,11 @@ static DIRECT: AtomicU64 = AtomicU64::new(0);
 /// Whether commands are recorded: not with `CS2METAL_NO_VULKAN_RECORD`.
 pub(crate) fn enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("CS2METAL_NO_VULKAN_RECORD").is_none())
+    // The recording functions are neutral host code, which only the Rosetta
+    // host's guest can call directly.
+    *ON.get_or_init(|| {
+        std::env::var_os("CS2METAL_NO_VULKAN_RECORD").is_none() && !crate::native::available()
+    })
 }
 
 /// Gives the recorder the entry that flushes from guest code, and says whether
