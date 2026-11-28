@@ -1,5 +1,9 @@
 // cs2metal's Linux stand-in for the Steam client library (steamclient.so).
 //
+// The reference source: the host program writes the shim the game is served
+// (cs2metal shims, crates/cs2metal-shimgen), with no compiler, and its tests
+// compare it with this file built by tools/guest-shims.sh.
+//
 // The game's own libsteam_api.so loads ~/.steam/sdk64/steamclient.so, as it does
 // on Linux; cs2metal serves this library at that path. Each function the macOS
 // client library exports jumps through a table, which the constructor asks the

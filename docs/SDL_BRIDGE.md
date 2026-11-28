@@ -3,7 +3,7 @@
 ## Status
 
 Design and first implementation for roadmap step E1, 27 November 2026. Describes
-`guest/shims/libSDL3.so.0.c`, `tools/sdl-shim-names.sh`, and
+`guest/shims/libSDL3.so.0.c`, `crates/cs2metal-shimgen`, and
 `crates/cs2metal-linux/src/sdl.rs`.
 
 ## What the game needs from SDL
@@ -25,9 +25,11 @@ at the boundary and leaves the game's own code alone:
 1. cs2metal serves its shim wherever the guest opens a `libSDL3.so.0`. The game's
    file is never read or changed.
 2. The shim exports every function the game's SDL exports, with the same version.
-   Its list is generated from the game's own `libSDL3.so.0` by
-   `tools/sdl-shim-names.sh`, at build time, so it always matches the game's
-   version.
+   Its list is read from the game's own `libSDL3.so.0` by `cs2metal shims`,
+   which writes the shim before every start, so it always matches the game's
+   version. The C source is the reference the writer is tested against (with
+   `tools/sdl-shim-names.sh` and `tools/guest-shims.sh`, which build it with
+   clang); the writer produces the same library without a compiler.
 3. The shim's constructor makes the private system call `0x43530002`. The host
    loads an x86-64 SDL 3 for macOS into its own domain and fills the shim's table,
    by name, with host thunks into it.

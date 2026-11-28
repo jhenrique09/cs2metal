@@ -1,5 +1,9 @@
 // cs2metal's Linux stand-in for the Vulkan loader (libvulkan.so.1).
 //
+// The reference source: the host program writes the shim the game is served
+// (cs2metal shims, crates/cs2metal-shimgen), with no compiler, and its tests
+// compare it with this file built by tools/guest-shims.sh.
+//
 // cs2metal serves this library wherever the guest opens libvulkan.so.1. Its
 // exports are the loader's global entry points; each jumps through a table,
 // which the constructor asks the cs2metal host to fill with entries into the

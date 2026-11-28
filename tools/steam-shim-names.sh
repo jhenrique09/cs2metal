@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# For the reference build of the shims (tools/guest-shims.sh) only: the host
+# reads the same list itself when it writes them (cs2metal shims).
 # Writes the export list of the guest's steamclient.so shim, generated from the
 # owner's own macOS Steam client library, so that no list of Valve's exports is
 # tracked: target/guest-shims/steamclient_names.h, an X-macro of

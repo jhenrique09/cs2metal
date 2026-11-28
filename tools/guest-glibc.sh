@@ -2,8 +2,8 @@
 # Builds the guest's C library from source: Debian's glibc 2.31-13+deb11u14, the
 # Steam Linux Runtime's, with every system call sent through one slot
 # (guest/glibc). The six libraries go to target/guest-glibc/ and are checked
-# against guest/glibc/SHA256SUMS. The shims are built apart, on the Mac itself
-# (tools/guest-shims.sh).
+# against guest/glibc/SHA256SUMS. The shims are made apart, on the Mac itself,
+# by the host program (cs2metal shims).
 #
 #   tools/guest-glibc.sh            build and verify
 #   tools/guest-glibc.sh --update   rewrite guest/glibc/SHA256SUMS

@@ -181,9 +181,9 @@ because it writes its list of shortcuts when it quits; the list is copied first
 
 - **The game.** `run.sh` compares the installed build with the one Steam offers. If
   they differ, steamcmd updates the installation and checks every file, the
-  integrity baseline is recorded again for the new build, and the SDL shim is
-  checked against the new game's SDL. If the game's SDL changed, `run.sh` stops and
-  asks for `./build.sh`, which builds the shims again. An update of the game can
+  integrity baseline is recorded again for the new build. The shims are written
+  again before every start, for the game's SDL and the Steam client as they are
+  then, so an update that changes either needs no build. An update of the game can
   also break cs2metal itself; nothing checks for that.
 - **cs2metal.** Pull the repository and run `./build.sh`.
 
@@ -216,10 +216,11 @@ It builds three things on this Mac and installs them to `~/cs2-metal/bin`:
      builds only with GCC and GNU binutils for Linux, so this cannot run on macOS
      itself. Under emulation on an M1 Max it takes about twelve minutes, once.
 3. **The shims**: small Linux libraries served in place of the game's SDL, the
-   Vulkan loader, and the Steam client library. Apple's clang and the linker that
-   ships with Rust build them in a few seconds, with no container. They are
-   generated from the functions the game's SDL and this Mac's Steam client export,
-   so the game and Steam must be installed first.
+   Vulkan loader, and the Steam client library. The host program writes them
+   itself (`cs2metal shims`), in a moment and with no compiler, for the functions
+   the game's SDL and this Mac's Steam client export. `build.sh` writes them when
+   the game and Steam are installed, and `run.sh` writes them again before every
+   start.
 
 So Docker is needed for one step, the first time, and not at all with
 `CS2METAL_GLIBC_FROM`:

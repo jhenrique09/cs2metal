@@ -131,6 +131,11 @@ const FAST: u32 = 777;
 /// which in the guest domain is the guest's own thread pointer.
 static FAST_SEEN: Mutex<(u32, u64)> = Mutex::new((0, 0));
 
+/// Held by each test for its whole run. The handlers are the process's own, and
+/// two guest threads entering them at once from parallel tests hung about one
+/// run in four (seen on 28 November 2026); one at a time, none did.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
 extern "C" fn fast_handler(frame: &mut SyscallFrame) -> bool {
     if frame.number != u64::from(FAST) {
         return false;
@@ -175,6 +180,7 @@ fn map_code(code: &[u8]) -> u64 {
 
 #[test]
 fn a_guest_system_call_reaches_the_handler_and_preserves_registers() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     set_syscall_handler(handler);
     set_fast_syscall_handler(fast_handler);
     let (code, resume) = guest_code(39);
@@ -207,6 +213,7 @@ fn a_guest_system_call_reaches_the_handler_and_preserves_registers() {
 /// every register a `syscall` preserves survives just the same.
 #[test]
 fn a_call_the_fast_handler_answers_makes_no_gs_switch() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     set_syscall_handler(handler);
     set_fast_syscall_handler(fast_handler);
     let (code, _) = guest_code(FAST);

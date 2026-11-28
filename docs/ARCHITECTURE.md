@@ -291,14 +291,16 @@ private facts the bridge relies on are discovered at run time, never hard-coded.
 
 | Crate | Role |
 | --- | --- |
-| `cs2metal` (app) | The command-line program: `run`, `baseline`, `inspect`, `inventory`, `tls`, `vulkan` |
+| `cs2metal` (app) | The command-line program: `run`, `shims`, `baseline`, `inspect`, `inventory`, `tls`, `vulkan` |
 | `cs2metal-elf` | Read-only, bounds-checked ELF64 parser |
 | `cs2metal-inventory` | Installation scan and host requirements |
 | `cs2metal-integrity` | Baseline and verification |
 | `cs2metal-codescan` | `fs` accesses, unwind coverage, TLS models; the proof T-001 relies on |
 | `cs2metal-vulkan` | Static scan of the renderer's Vulkan requirements |
+| `cs2metal-shimgen` | Writes the three shim libraries, with no compiler, from the functions the game's SDL and the macOS Steam client export |
 | `cs2metal-loader` | Mapping, relocation, TLS, T-001, the GS bridge, and the system call entry (`unsafe` allowed) |
 | `cs2metal-linux` | Process start, the Linux system call layer, the installation overlay, and the SDL, Vulkan, and Steam bridges (`unsafe` allowed) |
 
 Outside the crates, `guest/glibc` holds the guest C library's patch and build, and
-`guest/shims` the three shim libraries.
+`guest/shims` the C sources of the three shim libraries, the reference
+`cs2metal-shimgen` is tested against.

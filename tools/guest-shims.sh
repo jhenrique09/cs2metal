@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# The reference build of the shim libraries. The host program writes the shims
+# the game is served (`cs2metal shims`, crates/cs2metal-shimgen) with no
+# compiler; this script builds the same libraries from guest/shims/*.c with
+# clang, and the writer's tests compare the two. Neither build.sh nor run.sh
+# calls it any more.
+#
 # Builds the shim libraries (guest/shims) on this Mac, without a container: small
 # x86-64 Linux libraries that cs2metal serves in place of the game's SDL, the
 # Vulkan loader, and the Steam client library. Each exports the functions of the
