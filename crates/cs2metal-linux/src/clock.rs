@@ -116,6 +116,47 @@ pub(crate) fn now_ns(clock: u64) -> Option<u64> {
     }
 }
 
+/// How late macOS ends a timed wait of a thread that is not real-time, on
+/// purpose, to let timers fire together: a share of the wait, up to a most.
+///
+/// Measured on an M1 Max with macOS 27.2, 28 November 2026, on a thread of the
+/// user-interactive class, to within a few microseconds: `nanosleep` ends a
+/// quarter of the wait late and at most 5 ms (a sleep of 16 ms takes 20), and
+/// the timeouts of `__ulock_wait2`, `kevent`, and `poll` an eighth and at most
+/// 1 ms. Linux ends them within tens of microseconds, and the game counts on
+/// it: it sends each of its commands to arrive 5 ms before the server's tick.
+#[derive(Clone, Copy)]
+pub(crate) struct Late {
+    shift: u32,
+    most: u64,
+}
+
+/// `nanosleep`.
+pub(crate) const SLEEP: Late = Late {
+    shift: 2,
+    most: 5_000_000,
+};
+
+/// The timeouts of `__ulock_wait2` and `kevent`.
+pub(crate) const TIMEOUT: Late = Late {
+    shift: 3,
+    most: 1_000_000,
+};
+
+/// How long to ask macOS to wait for so that the wait ends `left` nanoseconds
+/// from now: what, with the lateness macOS adds, comes to `left`. Never zero
+/// for a `left` that is not, and never more than `left`, so a caller that asks
+/// again for what is left when it wakes ends on time whatever macOS added.
+/// Neutral.
+pub(crate) const fn ask(left: u64, late: Late) -> u64 {
+    let asked = left - left / ((1 << late.shift) + 1);
+    if asked >> late.shift >= late.most {
+        left - late.most
+    } else {
+        asked
+    }
+}
+
 /// Writes `ns` as a Linux `struct timespec` at `out`.
 ///
 /// # Safety
@@ -134,6 +175,25 @@ pub(crate) unsafe fn write_timespec(out: u64, ns: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_asked_for_and_the_lateness_come_to_the_wait() {
+        for late in [SLEEP, TIMEOUT] {
+            for left in [1, 2, 9, 1_000, 40_000, 1_000_000, 2_000_000, 16_000_000] {
+                let asked = ask(left, late);
+                assert!(asked >= 1 && asked <= left, "{left}: {asked}");
+                let ends = asked + (asked >> late.shift).min(late.most);
+                assert!(ends.abs_diff(left) <= 1 << late.shift, "{left}: {ends}");
+            }
+            // Past the most macOS adds, the wait is short by exactly that.
+            for left in [100_000_000, 3_000_000_000] {
+                assert_eq!(ask(left, late), left - late.most);
+            }
+        }
+        // The sleep of 16 ms that took 20: asked for as 12.8 ms.
+        assert_eq!(ask(16_000_000, SLEEP), 12_800_000);
+        assert_eq!(ask(0, SLEEP), 0);
+    }
 
     #[test]
     fn the_monotonic_clocks_advance_and_the_wall_clock_is_todays() {

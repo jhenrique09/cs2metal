@@ -78,14 +78,52 @@ fn sysinfo(out: u64) -> i64 {
     0
 }
 
+/// Below this much left of a sleep, the thread spins to its end: a sleep that
+/// short ends later than that.
+const SPIN_NS: u64 = 30_000;
+
+/// `nanosleep(request, remain)`, ending when Linux would end it.
+///
+/// macOS ends a sleep a quarter of its length late ([`crate::clock::Late`]), so
+/// the sleep is taken in steps: each asks for what, with that lateness, comes to
+/// the time left, and the last microseconds are spun. A step that macOS ends
+/// sooner only leaves more for the next.
 fn sleep(request: u64) -> i64 {
     if request == 0 {
         return EFAULT;
     }
-    // SAFETY: struct timespec has the same layout on both systems on x86-64.
-    result(i64::from(unsafe {
-        libc::nanosleep(request as *const libc::timespec, std::ptr::null_mut())
-    }))
+    // SAFETY: the guest passes a struct timespec, two 64-bit words on both systems.
+    let [s, ns] = unsafe { std::ptr::read_unaligned(request as *const [i64; 2]) };
+    let start = crate::clock::now_ns(crate::clock::MONOTONIC);
+    let (Some(start), true) = (start, s >= 0 && (0..1_000_000_000).contains(&ns)) else {
+        // An invalid request: libSystem refuses it as Linux does.
+        // SAFETY: struct timespec has the same layout on both systems on x86-64.
+        return result(i64::from(unsafe {
+            libc::nanosleep(request as *const libc::timespec, std::ptr::null_mut())
+        }));
+    };
+    let end = start.saturating_add((s as u64).saturating_mul(crate::clock::NANOS) + ns as u64);
+    loop {
+        let now = crate::clock::now_ns(crate::clock::MONOTONIC).unwrap_or(end);
+        let left = end.saturating_sub(now);
+        if left <= SPIN_NS {
+            while crate::clock::now_ns(crate::clock::MONOTONIC).is_some_and(|now| now < end) {
+                std::hint::spin_loop();
+            }
+            return 0;
+        }
+        let step = crate::clock::ask(left, crate::clock::SLEEP);
+        let step = libc::timespec {
+            tv_sec: (step / crate::clock::NANOS) as libc::time_t,
+            tv_nsec: (step % crate::clock::NANOS) as libc::c_long,
+        };
+        // SAFETY: nanosleep reads the struct it is given.
+        let status = unsafe { libc::nanosleep(&step, std::ptr::null_mut()) };
+        if status != 0 {
+            // A signal ended it.
+            return result(i64::from(status));
+        }
+    }
 }
 
 /// `clock_nanosleep(clock, flags, request, remain)`: TIMER_ABSTIME is 1.
@@ -533,6 +571,40 @@ pub(crate) fn answer(f: &SyscallFrame) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The least time over 8 ms that `wait`, a wait of 8 ms, took in eight
+    /// tries: the least, because another thread's work can make any one late.
+    fn least_lateness(mut wait: impl FnMut()) -> std::time::Duration {
+        crate::clock::init();
+        let asked = std::time::Duration::from_millis(8);
+        (0..8)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                wait();
+                let took = start.elapsed();
+                assert!(took >= asked, "ended early, after {took:?}");
+                took - asked
+            })
+            .min()
+            .expect("eight tries")
+    }
+
+    #[test]
+    fn a_sleep_ends_when_it_was_asked_to() {
+        // macOS alone ends a sleep of 8 ms 2 ms late.
+        let request = [0i64, 8_000_000];
+        let late = least_lateness(|| assert_eq!(sleep(request.as_ptr() as u64), 0));
+        assert!(late < std::time::Duration::from_micros(600), "{late:?}");
+    }
+
+    #[test]
+    fn a_sleep_that_is_not_one_is_refused() {
+        assert_eq!(sleep(0), EFAULT);
+        let negative = [0i64, -1];
+        assert_eq!(sleep(negative.as_ptr() as u64), EINVAL);
+        let too_many = [0i64, 1_000_000_000];
+        assert_eq!(sleep(too_many.as_ptr() as u64), EINVAL);
+    }
 
     /// The guest's buffer starts as stack garbage would: all ones.
     #[test]

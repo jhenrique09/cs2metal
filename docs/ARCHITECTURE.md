@@ -158,14 +158,30 @@ whatever needs more, and every call while `CS2METAL_TRACE` or
 - Threads: `clone` with glibc's flags becomes a host thread whose GS starts at the new
   thread's control block. Every guest thread, the main one too, asks macOS for
   the user-interactive class, which keeps it on the performance cores ahead of
-  background work and its timers exact (`CS2METAL_NO_QOS=1` leaves them as macOS
-  makes them); `futex` becomes the kernel's wait and wake on an address (`__ulock_wait2`
+  background work (`CS2METAL_NO_QOS=1` leaves them as macOS makes them); `futex` becomes the kernel's wait and wake on an address (`__ulock_wait2`
   and `__ulock_wake`, what `os_sync_wait_on_address` is made of), asked not to
   set `errno`, so that it is neutral;
   `set_robust_list` and `rseq` are recorded or declined as glibc tolerates.
   `CS2METAL_FUTEX_TRACE=<seconds>` reports, at that period, each wait parked for two
   seconds or more (its word, the value waited against and the value held now, and
   the guest code that made the call) and the most woken words.
+- Timed waits end when Linux would end them. macOS ends the timed wait of a
+  thread that is not real-time late on purpose, so that timers fire together,
+  whatever the thread's class: `nanosleep` by a quarter of the wait and at most
+  5 ms, the timeouts of `__ulock_wait2`, `kevent`, and `poll` by an eighth and at
+  most 1 ms (measured to within a few microseconds on an M1 Max with macOS 27.2,
+  28 November 2026: a sleep of 16 ms takes 20). Linux ends them within tens of
+  microseconds, and the game counts on it: it sends each command to arrive 5 ms
+  before the server's tick, and in a match online on that day its own console
+  log counted 5.1% of the commands late and the owner saw his movement rolled
+  back. So `nanosleep`, `clock_nanosleep`, a `futex` wait with a timeout, and
+  `epoll_wait` are taken in steps: each asks macOS for what, with its lateness,
+  comes to the time left (`clock::ask`), a step that ends with time left is
+  followed by another, and a sleep's last 30 microseconds are spun. A guest
+  program's sleep of 16 ms ended 2.7 ms late before and 23 microseconds late
+  after, in the median of forty; a `futex` wait of 8 ms, 829 and 39; an
+  `epoll_wait` of 8 ms, 827 and 50. `poll`, whose timeout is whole
+  milliseconds, is left as it is.
 - Memory: `mmap`, `munmap`, `mprotect`, `brk`, and `madvise`, with T-001 at executable
   file mappings.
 - Linux-only files and calls the game reads are synthesized: `/proc/self/exe`,

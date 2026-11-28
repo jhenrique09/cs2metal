@@ -143,21 +143,38 @@ pub(crate) fn wait(epfd: i64, events: u64, max: u64, timeout: i64) -> i64 {
     }
     let max = max.min(1024) as usize;
     let mut out: Vec<libc::kevent> = vec![change(0, 0, 0); max * 2];
-    let ts = libc::timespec {
-        tv_sec: (timeout / 1000) as libc::time_t,
-        tv_nsec: ((timeout % 1000) * 1_000_000) as libc::c_long,
-    };
-    let wait = if timeout < 0 { std::ptr::null() } else { &ts };
-    // SAFETY: out has room for the requested events; no changes are passed.
-    let n = unsafe {
-        libc::kevent(
-            epfd,
-            std::ptr::null(),
-            0,
-            out.as_mut_ptr(),
-            out.len() as i32,
-            wait,
-        )
+    // The wait ends at this instant of the monotonic clock: macOS ends a
+    // timeout an eighth late (`clock::Late`), so each wait asks for what, with
+    // that lateness, comes to the time left, and one that times out with time
+    // left is made again.
+    let now = || crate::clock::now_ns(crate::clock::MONOTONIC).unwrap_or(u64::MAX);
+    let end = (timeout >= 0).then(|| now().saturating_add(timeout as u64 * 1_000_000));
+    let n = loop {
+        let left = end.map(|end| end.saturating_sub(now()));
+        let step = crate::clock::ask(left.unwrap_or(0), crate::clock::TIMEOUT);
+        let ts = libc::timespec {
+            tv_sec: (step / crate::clock::NANOS) as libc::time_t,
+            tv_nsec: (step % crate::clock::NANOS) as libc::c_long,
+        };
+        let wait = if left.is_some() {
+            &ts
+        } else {
+            std::ptr::null()
+        };
+        // SAFETY: out has room for the requested events; no changes are passed.
+        let n = unsafe {
+            libc::kevent(
+                epfd,
+                std::ptr::null(),
+                0,
+                out.as_mut_ptr(),
+                out.len() as i32,
+                wait,
+            )
+        };
+        if n != 0 || left.is_none_or(|left| left == 0) {
+            break n;
+        }
     };
     if n < 0 {
         return result(-1);
@@ -222,6 +239,40 @@ pub(crate) fn close(fd: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The least time over 8 ms that `wait`, a wait of 8 ms, took in eight
+    /// tries: the least, because another thread's work can make any one late.
+    fn least_lateness(mut wait: impl FnMut()) -> std::time::Duration {
+        crate::clock::init();
+        let asked = std::time::Duration::from_millis(8);
+        (0..8)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                wait();
+                let took = start.elapsed();
+                assert!(took >= asked, "ended early, after {took:?}");
+                took - asked
+            })
+            .min()
+            .expect("eight tries")
+    }
+
+    #[test]
+    fn a_wait_with_nothing_ready_ends_when_it_was_asked_to() {
+        // macOS alone ends a timeout of 8 ms 1 ms late.
+        let epfd = create(0);
+        assert!(epfd >= 0);
+        let mut events = [0u8; 64];
+        let late = least_lateness(|| assert_eq!(wait(epfd, events.as_mut_ptr() as u64, 4, 8), 0));
+        close(epfd);
+        assert!(late < std::time::Duration::from_micros(600), "{late:?}");
+        // No wait at all is still none.
+        let start = std::time::Instant::now();
+        let epfd = create(0);
+        assert_eq!(wait(epfd, events.as_mut_ptr() as u64, 4, 0), 0);
+        close(epfd);
+        assert!(start.elapsed() < std::time::Duration::from_millis(5));
+    }
 
     #[test]
     fn epoll_reports_a_readable_pipe_with_its_user_data() {

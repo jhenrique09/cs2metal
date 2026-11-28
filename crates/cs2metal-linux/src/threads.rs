@@ -244,30 +244,52 @@ pub(crate) fn futex_neutral(addr: u64, op: u64, val: u64, timeout: u64) -> Optio
                     t.saturating_sub(crate::clock::now_ns(clock).unwrap_or(0))
                 }
             });
-            // A timeout of zero nanoseconds means "for ever" to the host.
-            let timeout_ns = match relative {
-                None => 0,
+            // The wait ends at this instant of the monotonic clock: macOS ends
+            // a timeout an eighth late (`clock::Late`), so each wait asks for
+            // what, with that lateness, comes to the time left, and one that
+            // times out with time left is made again.
+            let end = match relative {
+                None => None,
                 Some(0) => return Some(ETIMEDOUT),
-                Some(ns) => ns,
+                Some(ns) => Some(
+                    crate::clock::now_ns(crate::clock::MONOTONIC)
+                        .unwrap_or(0)
+                        .saturating_add(ns),
+                ),
             };
-            // SAFETY: as above; the host compares and sleeps atomically.
-            let status = unsafe {
-                __ulock_wait2(
-                    UL_COMPARE_AND_WAIT | ULF_NO_ERRNO,
-                    addr as *mut libc::c_void,
-                    val & 0xffff_ffff,
-                    timeout_ns,
-                    0,
-                )
-            };
-            match -status {
-                _ if status >= 0 => 0,
-                HOST_ETIMEDOUT => ETIMEDOUT,
-                HOST_EINTR => EINTR,
-                HOST_EFAULT => EFAULT,
-                // Anything else ends the wait as a wake does: the guest looks at
-                // its word again.
-                _ => 0,
+            loop {
+                // A timeout of zero nanoseconds means "for ever" to the host.
+                let timeout_ns = match end {
+                    None => 0,
+                    Some(end) => {
+                        let now = crate::clock::now_ns(crate::clock::MONOTONIC).unwrap_or(end);
+                        let left = end.saturating_sub(now);
+                        if left == 0 {
+                            return Some(ETIMEDOUT);
+                        }
+                        crate::clock::ask(left, crate::clock::TIMEOUT)
+                    }
+                };
+                // SAFETY: as above; the host compares and sleeps atomically.
+                let status = unsafe {
+                    __ulock_wait2(
+                        UL_COMPARE_AND_WAIT | ULF_NO_ERRNO,
+                        addr as *mut libc::c_void,
+                        val & 0xffff_ffff,
+                        timeout_ns,
+                        0,
+                    )
+                };
+                return Some(match -status {
+                    _ if status >= 0 => 0,
+                    HOST_ETIMEDOUT if end.is_some() => continue,
+                    HOST_ETIMEDOUT => ETIMEDOUT,
+                    HOST_EINTR => EINTR,
+                    HOST_EFAULT => EFAULT,
+                    // Anything else ends the wait as a wake does: the guest
+                    // looks at its word again.
+                    _ => 0,
+                });
             }
         }
         _ => return None,
@@ -605,6 +627,39 @@ fn current_block() -> Option<*const HostBlock> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The least time over 8 ms that `wait`, a wait of 8 ms, took in eight
+    /// tries: the least, because another thread's work can make any one late.
+    fn least_lateness(mut wait: impl FnMut()) -> std::time::Duration {
+        crate::clock::init();
+        let asked = std::time::Duration::from_millis(8);
+        (0..8)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                wait();
+                let took = start.elapsed();
+                assert!(took >= asked, "ended early, after {took:?}");
+                took - asked
+            })
+            .min()
+            .expect("eight tries")
+    }
+
+    #[test]
+    fn a_futex_wait_times_out_when_it_was_asked_to() {
+        // macOS alone ends a timeout of 8 ms 1 ms late.
+        let (word, timeout) = (7u32, [0i64, 8_000_000]);
+        let late = least_lateness(|| {
+            let status = futex_neutral(
+                std::ptr::from_ref(&word) as u64,
+                0,
+                7,
+                timeout.as_ptr() as u64,
+            );
+            assert_eq!(status, Some(ETIMEDOUT));
+        });
+        assert!(late < std::time::Duration::from_micros(600), "{late:?}");
+    }
 
     #[test]
     fn prctl_names_the_calling_thread() {
