@@ -172,6 +172,59 @@ pub(crate) unsafe fn write_timespec(out: u64, ns: u64) {
     }
 }
 
+/// What the tests of timed waits in other modules share.
+#[cfg(test)]
+pub(crate) mod timing {
+    use std::time::{Duration, Instant};
+
+    const ASKED: Duration = Duration::from_millis(8);
+
+    /// The least time over 8 ms that `wait`, a wait of 8 ms, took in eight
+    /// tries: the least, because another thread's work can make any one late.
+    /// The calling thread is first given the class guest threads run at
+    /// (`threads::raise_this_thread`).
+    pub(crate) fn least_lateness(mut wait: impl FnMut()) -> Duration {
+        super::init();
+        crate::threads::raise_this_thread();
+        (0..8)
+            .map(|_| {
+                let start = Instant::now();
+                wait();
+                let took = start.elapsed();
+                assert!(took >= ASKED, "ended early, after {took:?}");
+                took - ASKED
+            })
+            .min()
+            .expect("eight tries")
+    }
+
+    /// Whether macOS ends this process's waits as `Late` models them, which
+    /// plain sleeps of 8 ms show: in the middle, a quarter of the wait, 2 ms,
+    /// late. macOS gives a process it throttles a larger share (seen on 28
+    /// November 2026 for one started by a background agent: half, and widely
+    /// scattered), which the model does not cover and a game in front never
+    /// gets; the tests of lateness then say so and check nothing.
+    pub(crate) fn as_modelled() -> bool {
+        crate::threads::raise_this_thread();
+        let mut plain: Vec<Duration> = (0..9)
+            .map(|_| {
+                let start = Instant::now();
+                std::thread::sleep(ASKED);
+                start.elapsed().saturating_sub(ASKED)
+            })
+            .collect();
+        plain.sort();
+        let middle = plain[plain.len() / 2];
+        let modelled = middle <= Duration::from_micros(2_600);
+        if !modelled {
+            eprintln!(
+                "macOS ends a sleep of 8 ms {middle:?} late here, past the model: not checked"
+            );
+        }
+        modelled
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

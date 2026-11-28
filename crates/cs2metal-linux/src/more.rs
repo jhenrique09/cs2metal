@@ -572,28 +572,15 @@ pub(crate) fn answer(f: &SyscallFrame) -> Option<i64> {
 mod tests {
     use super::*;
 
-    /// The least time over 8 ms that `wait`, a wait of 8 ms, took in eight
-    /// tries: the least, because another thread's work can make any one late.
-    fn least_lateness(mut wait: impl FnMut()) -> std::time::Duration {
-        crate::clock::init();
-        let asked = std::time::Duration::from_millis(8);
-        (0..8)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                wait();
-                let took = start.elapsed();
-                assert!(took >= asked, "ended early, after {took:?}");
-                took - asked
-            })
-            .min()
-            .expect("eight tries")
-    }
-
     #[test]
     fn a_sleep_ends_when_it_was_asked_to() {
+        if !crate::clock::timing::as_modelled() {
+            return;
+        }
         // macOS alone ends a sleep of 8 ms 2 ms late.
         let request = [0i64, 8_000_000];
-        let late = least_lateness(|| assert_eq!(sleep(request.as_ptr() as u64), 0));
+        let late =
+            crate::clock::timing::least_lateness(|| assert_eq!(sleep(request.as_ptr() as u64), 0));
         assert!(late < std::time::Duration::from_micros(600), "{late:?}");
     }
 
