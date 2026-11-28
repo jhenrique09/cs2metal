@@ -484,6 +484,10 @@ mod tests {
         assert_eq!(m.host_prot(0x10000), None);
     }
 
+    /// Only where host pages are 16 KiB: in an x86-64 process, with 4 KiB
+    /// pages, a mapping need not start on a 16 KiB boundary, and settling it
+    /// would unmap its neighbors.
+    #[cfg(target_arch = "aarch64")]
     #[test]
     fn segments_four_kib_apart_share_a_host_page() {
         // A file of four pages, 0..4 each filled with its index.

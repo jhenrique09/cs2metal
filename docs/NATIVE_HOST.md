@@ -90,10 +90,13 @@ Both measured on an M1 Max with macOS 27.2.1, 28 November 2026.
   process: the kernel records the alignment fault in the thread's exception state
   (ESR `0x92000021`) and runs the instruction again, for ever. FEXCore's memory
   order uses those instructions and rewrites one in place when it faults, which
-  on Linux arrives as SIGBUS. The frontend's alignment watch reads each guest
-  thread's exception state every millisecond (`CS2METAL_ALIGN_WATCH_US`); a thread
-  stuck on such a fault in translated code gets an asynchronous signal, which the
-  kernel does deliver, and its handler lets FEXCore rewrite the access.
+  on Linux arrives as SIGBUS. The frontend's alignment watch reads the exception state of
+  each guest thread that is in translated code every half millisecond
+  (`CS2METAL_ALIGN_WATCH_US`). A thread whose last exception is an alignment
+  fault at the very address its current instruction accesses gets an
+  asynchronous signal at once, which the kernel does deliver, and its handler
+  lets FEXCore rewrite the access. Each such instruction faults once: a boot
+  into a match rewrites about seven thousand.
 - **Reading a file into its own mapping deadlocks.** `pread` from a file into a
   page that is a private mapping of the same file never returns, and the process
   cannot be killed, not even with SIGKILL; it and every later reader of the file

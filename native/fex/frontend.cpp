@@ -28,6 +28,7 @@
 #include <FEXCore/HLE/SyscallHandler.h>
 #include <FEXCore/Utils/ArchHelpers/Arm64.h>
 #include <FEXCore/Utils/LogManager.h>
+#include <FEXCore/Utils/Threads.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +37,7 @@
 #include <mutex>
 #include <vector>
 #include <pthread.h>
+#include <pthread/qos.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/sysctl.h>
@@ -78,6 +80,9 @@ struct Thread {
     mach_port_t port;
     pthread_t pthread;
     std::atomic<uint64_t> probe_pc;
+    // In a system call or a host call: not in translated code, so the
+    // alignment watch need not look.
+    std::atomic<bool> in_host;
     uint64_t stuck_pc, stuck_far, stuck_esr;
     uint64_t failed_pc;
     int failed_probes;
@@ -94,6 +99,39 @@ thread_local Thread *t_thread;
 
 constexpr size_t CALLRET_SIZE = FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE;
 constexpr size_t CALLRET_GUARD = 16384;
+
+// FEXCore's own threads (its disk cache has one), as pthreads.
+class HostThread final : public FEXCore::Threads::Thread {
+public:
+    HostThread(FEXCore::Threads::ThreadFunc func, void *arg, FEXCore::Threads::Flags flags) {
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        if (flags.LowPriority) pthread_attr_set_qos_class_np(&attr, QOS_CLASS_UTILITY, 0);
+        valid = pthread_create(&thread, &attr, func, arg) == 0;
+        pthread_attr_destroy(&attr);
+    }
+    bool joinable() override { return valid; }
+    bool join(void **ret) override {
+        if (!valid) return false;
+        valid = false;
+        return pthread_join(thread, ret) == 0;
+    }
+    bool detach() override {
+        if (!valid) return false;
+        valid = false;
+        return pthread_detach(thread) == 0;
+    }
+    bool IsSelf() override { return valid && pthread_equal(thread, pthread_self()); }
+
+private:
+    pthread_t thread {};
+    bool valid = false;
+};
+
+fextl::unique_ptr<FEXCore::Threads::Thread> create_host_thread(FEXCore::Threads::ThreadFunc func, void *arg,
+                                                               FEXCore::Threads::Flags flags, const char *) {
+    return fextl::make_unique<HostThread>(func, arg, flags);
+}
 
 bool feat(const char *name) {
     int v = 0;
@@ -158,8 +196,10 @@ void handle_syscall(FEXCore::Core::CpuStateFrame *Frame) {
         via_slot ? *(const uint64_t *)r[REG_RSP] : S.rip + 2,
     };
     S.rip += 2;
-    r[REG_RAX] = g_syscall(&f);
     Thread *t = t_thread;
+    if (t) t->in_host.store(true, std::memory_order_relaxed);
+    r[REG_RAX] = g_syscall(&f);
+    if (t) t->in_host.store(false, std::memory_order_relaxed);
     if (t && t->leaving) S.rip = g_stubs + STUB_HLT;
 }
 
@@ -183,7 +223,9 @@ void hostcall(void *) {
     auto &S = t->fex->CurrentFrame->State;
     __uint128_t lo[16], hi[16];
     g_ctx->ReconstructXMMRegisters(t->fex, lo, hi);
+    t->in_host.store(true, std::memory_order_relaxed);
     g_hostcall(S.gregs[REG_R11], S.gregs, lo);
+    t->in_host.store(false, std::memory_order_relaxed);
     g_ctx->SetXMMRegistersFromState(t->fex, lo, hi);
 }
 
@@ -321,12 +363,16 @@ void on_sigbus(int sig, siginfo_t *si, void *ucv) {
 // SIGBUS would have reached.
 void *align_watch(void *) {
     const char *period = getenv("CS2METAL_ALIGN_WATCH_US");
-    const useconds_t us = period ? (useconds_t)atoi(period) : 4000;
+    const useconds_t us = period ? (useconds_t)atoi(period) : 500;
+    // A fault that is not an alignment fault is taken for stuck after a fifth
+    // of a second on the same instruction and address: a page being read in
+    // from a file looks the same for a moment.
+    const int other_samples = (int)(200000 / (us ? us : 1)) + 1;
     for (;;) {
         usleep(us);
         std::scoped_lock lk(g_threads_lock);
         for (Thread *t : g_threads) {
-            if (!t->port) continue;
+            if (!t->port || t->in_host.load(std::memory_order_relaxed)) continue;
             arm_exception_state64_t es;
             mach_msg_type_number_t n = ARM_EXCEPTION_STATE64_COUNT;
             if (thread_get_state(t->port, ARM_EXCEPTION_STATE64, (thread_state_t)&es, &n) != KERN_SUCCESS) continue;
@@ -340,23 +386,33 @@ void *align_watch(void *) {
             const uint32_t insn = *(const uint32_t *)pc;
             // Load/store class (op0 x1x0) only.
             if ((insn & 0x0a000000) != 0x08000000) continue;
-            // Any other data abort the kernel keeps retrying, a guest access to
-            // memory it may not touch, shows as a thread that stays on the
-            // instruction: three samples in a row.
             // The exception state is the thread's last exception, which may be
-            // long past: a thread is stuck only while it stays on the
-            // instruction with the same fault address. One that takes page
-            // faults as it goes, reading a file it mapped, shows a data abort
-            // too, but at a new address each time. An alignment fault is
-            // looked at after two samples, any other after three.
-            const int needed = (es.__esr & 0x3f) == 0x21 ? 2 : 3;
-            if (t->stuck_pc == pc && t->stuck_far == es.__far) {
-                if (++t->stuck_samples < needed) continue;
-            } else {
-                t->stuck_pc = pc;
-                t->stuck_far = es.__far;
-                t->stuck_samples = 1;
-                continue;
+            // long past. It is this instruction's for certain when it is an
+            // alignment fault at the very address the instruction accesses,
+            // its base register plus, for ldapur and stlur, their offset: the
+            // thread is then handed over at once. Otherwise a thread is stuck
+            // only while it stays on the instruction with the same fault
+            // address, for two samples if the fault is an alignment fault.
+            const bool alignment = (es.__esr & 0x3f) == 0x21;
+            bool certain = false;
+            if (alignment) {
+                const unsigned rn = (insn >> 5) & 31;
+                const uint64_t base = rn == 31 ? arm_thread_state64_get_sp(ts) : ts.__x[rn];
+                int64_t offset = 0;
+                const uint32_t rcpc2 = insn & 0x3fe00c00;
+                if (rcpc2 == 0x19400000 || rcpc2 == 0x19000000) offset = (int64_t)((uint64_t)((insn >> 12) & 0x1ff) << 55) >> 55;
+                certain = es.__far == base + (uint64_t)offset;
+            }
+            if (!certain) {
+                const int needed = alignment ? 2 : other_samples;
+                if (t->stuck_pc == pc && t->stuck_far == es.__far) {
+                    if (++t->stuck_samples < needed) continue;
+                } else {
+                    t->stuck_pc = pc;
+                    t->stuck_far = es.__far;
+                    t->stuck_samples = 1;
+                    continue;
+                }
             }
             t->stuck_far = es.__far;
             t->stuck_esr = es.__esr;
@@ -551,6 +607,7 @@ int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host) {
     });
     g_syscall = syscall;
     g_hostcall = host;
+    FEXCore::Threads::Thread::SetInternalPointers({.CreateThread = create_host_thread, .CleanupAfterFork = [] {}});
     FEXCore::Config::Initialize();
     FEXCore::Config::Set(FEXCore::Config::CONFIG_SOFTWARERNG, "1");
     static const std::pair<const char *, FEXCore::Config::ConfigOption> env_options[] = {
