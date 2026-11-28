@@ -259,6 +259,19 @@ glibc source. Two things outside it are left: the game's own settings in Steam's
   has caused here, so quit from the menu or with Ctrl-C.
 - **Stutters in the first matches.** Each kind of scene is compiled the first time
   it is drawn. They fade as you play.
+- **Online, your player is pulled back while you walk.** Look at the Wi-Fi before
+  the game. With the game closed, ping your own router twenty times a second:
+  `ping -c 400 -i 0.05 "$(route -n get default | awk '/gateway/ {print $2}')"`.
+  A good link answers in a few milliseconds every time. On the owner's M1 Max on
+  28 November 2026 a third of the answers took over 20 ms, in bursts of 60 to
+  500 ms about twice a second: the Mac's radio was leaving the network's channel
+  for AWDL, the link AirDrop and the Continuity features listen on, and the
+  game's own summary of the match showed one ping in ten above 75 ms on a 43 ms
+  route. The server corrects a player whose commands come late, and that is the
+  pull. A network cable takes the radio out of the path. On Wi-Fi the remedy is
+  to turn AWDL off, by setting AirDrop to "No One" in System Settings or with
+  `sudo ifconfig awdl0 down` before playing (macOS brings it back by itself);
+  neither was tried here yet, so ping again to see whether it worked.
 - **To report a problem**, attach the session's log from `~/cs2-metal/logs/`, taken
   with `CS2METAL_SDL_TRACE=1 CS2METAL_VULKAN_TRACE=1` if it concerns input, sound,
   or frame pacing. The game's own console log of a session is kept there too, as
