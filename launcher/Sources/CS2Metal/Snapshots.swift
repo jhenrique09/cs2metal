@@ -73,12 +73,12 @@ enum Snapshots {
             ("setup-welcome", { $0.screen = .setup; $0.setupStep = .welcome }),
             ("setup-requirements", { m in
                 m.screen = .setup; m.setupStep = .requirements
-                m.requirements = Requirements(appleSilicon: true, system: true, rosetta: true, free: 412_000_000_000,
+                m.requirements = Requirements(appleSilicon: true, system: true, free: 412_000_000_000,
                                               needed: SteamApp.freeBytesForDownload, steam: .notInstalled, steamRunning: false)
             }),
             ("setup-requirements-ready", { m in
                 m.screen = .setup; m.setupStep = .requirements
-                m.requirements = Requirements(appleSilicon: true, system: true, rosetta: false, free: 52_000_000_000,
+                m.requirements = Requirements(appleSilicon: true, system: true, free: 52_000_000_000,
                                               needed: SteamApp.freeBytesForDownload, steam: .ready, steamRunning: true)
             }),
             ("setup-install", { m in
@@ -118,7 +118,7 @@ enum Snapshots {
             }),
             ("home-running", { m in
                 ready(m)
-                let plan = LaunchPlan(hostApp: URL(fileURLWithPath: "/tmp/x.app"), engine: .rosetta, arguments: [],
+                let plan = LaunchPlan(hostApp: URL(fileURLWithPath: "/tmp/x.app"), arguments: [],
                                       environment: [:], log: URL(fileURLWithPath: "/tmp/x.log"), online: true)
                 m.session = Session(app: NSRunningApplication.current, plan: plan, started: Date().addingTimeInterval(-1_520))
             }),

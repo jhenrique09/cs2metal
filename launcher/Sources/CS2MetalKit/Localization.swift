@@ -92,11 +92,6 @@ public func L(_ key: String, _ arguments: CVarArg...) -> String {
     return String(format: format, locale: Localizer.shared.language.locale, arguments: arguments)
 }
 
-public extension Engine {
-    var displayName: String { L(self == .native ? "engine.native" : "engine.rosetta") }
-    var summary: String { L(self == .native ? "engine.native.summary" : "engine.rosetta.summary") }
-}
-
 public enum ByteFormat {
     /// Bytes in decimal units (as Finder counts them), in the app's language.
     public static func string(_ bytes: Int64) -> String {

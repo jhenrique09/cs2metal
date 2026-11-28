@@ -8,10 +8,6 @@
 "common.cancel" = "Cancel";
 "common.done" = "Done";
 
-"engine.rosetta" = "Rosetta 2";
-"engine.native" = "Native (experimental)";
-"engine.rosetta.summary" = "Runs the game's code through Rosetta 2. The tested engine: online play and the Steam overlay work.";
-"engine.native.summary" = "Translates the game's code with FEXCore, without Rosetta. Experimental: offline only, without the Steam overlay.";
 
 "format.rate" = "%@/s";
 
@@ -24,7 +20,7 @@
 "welcome.title" = "Play Counter-Strike 2 on your Mac.";
 "welcome.body" = "CS2 Metal downloads the Linux version of the game from Steam and runs it on your Mac, drawing every frame with Metal. Your Steam account and your library stay yours: the game talks to Steam for macOS, like any other game.";
 "welcome.feature.steam" = "The game comes straight from Steam's servers, never from anywhere else";
-"welcome.feature.metal" = "Made for Apple silicon: Vulkan on Metal, native windows, sound and input";
+"welcome.feature.metal" = "Native on Apple silicon, no Rosetta: Vulkan on Metal, native windows, sound and input";
 "welcome.feature.updates" = "Keeps the game and itself up to date, then starts with one click";
 "welcome.start" = "Get started";
 "welcome.disclaimer" = "CS2 Metal is an independent, free project. It is not affiliated with or endorsed by Valve. Counter-Strike and Steam are trademarks of Valve Corporation.";
@@ -34,14 +30,6 @@
 "requirements.mac" = "Apple silicon Mac";
 "requirements.mac.ok" = "%@, macOS %@";
 "requirements.mac.no" = "CS2 Metal needs a Mac with Apple silicon (M1 or newer) and macOS 14 or newer.";
-"requirements.rosetta" = "Rosetta 2";
-"requirements.rosetta.ok" = "Installed";
-"requirements.rosetta.missing" = "Apple's translator for Intel code, used by the recommended engine. macOS asks for your password.";
-"requirements.rosetta.native" = "Not needed by the native engine you chose.";
-"requirements.rosetta.install" = "Install";
-"requirements.rosetta.installing" = "Installing…";
-"requirements.rosetta.useNative" = "Use the native engine";
-"requirements.rosetta.failed" = "Rosetta 2 could not be installed";
 "requirements.space" = "Storage";
 "requirements.space.detail" = "The game needs about %@ free; %@ is free where it goes (%@).";
 "requirements.space.existing" = "The game is already in %@ and will be used as it is.";
@@ -176,10 +164,6 @@
 "settings.mode.offline" = "Offline (bots)";
 "settings.mode.onlineNote" = "Official servers, with Valve Anti-Cheat, at your own risk.";
 "settings.mode.offlineNote" = "Starts with -insecure: bots and community servers without VAC only.";
-"settings.mode.nativeNote" = "The native engine always starts offline, for now.";
-"settings.engine" = "Engine";
-"settings.overlay" = "Steam overlay";
-"settings.overlay.detail" = "Shift-Tab in the game, and the pages it opens in Steam.";
 "settings.launchOptions" = "Launch options";
 "settings.launchOptions.detail" = "Passed to the game, as in Steam's launch options.";
 "settings.location" = "Game folder";
@@ -223,9 +207,8 @@
 "error.steamcmd" = "Steam's download stopped: %@";
 "error.runtimeChecksum" = "The runtime download does not match Valve's checksum. Try again.";
 "error.runtimeMissing" = "The runtime archive did not hold the expected libraries.";
-"error.hostMissing" = "This copy of CS2 Metal lacks its %@ engine. Download it again.";
+"error.hostMissing" = "This copy of CS2 Metal lacks its host program. Download it again.";
 "error.host" = "%@";
-"error.noRosetta" = "Rosetta 2 is not installed. Install it, or choose the native engine in Settings.";
 "error.notEnoughSpace" = "Not enough space: %@ needed, %@ free.";
 "error.steamNotInstalled" = "Steam for macOS is not installed or not set up.";
 "error.gameMissing" = "The game is not installed.";

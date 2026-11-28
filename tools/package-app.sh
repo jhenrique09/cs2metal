@@ -13,12 +13,12 @@
 #
 # What goes in the app:
 #   - the launcher (launcher/, Swift), arm64;
-#   - the Rosetta 2 host (x86_64-apple-darwin) and, if FEXCore is built
-#     (tools/fex-build.sh), the native host (aarch64-apple-darwin), each in its
-#     own bundle (tools/host-bundle.sh);
+#   - the native host (aarch64-apple-darwin, FEXCore linked in; tools/fex-build.sh
+#     must have run), in a bundle of its own (tools/host-bundle.sh). The app
+#     needs no Rosetta: the host, steamcmd, and Steam are all arm64;
 #   - the guest's C library, checked against guest/glibc/SHA256SUMS;
-#   - from the Vulkan SDK: SDL3.framework, the Vulkan loader, MoltenVK, and
-#     vulkaninfo;
+#   - from the Vulkan SDK, thinned to arm64: SDL3.framework, the Vulkan loader,
+#     MoltenVK, and vulkaninfo;
 #   - tools/low-preset.sh, the string tables, and the licences.
 # Nothing of Valve's is in it: the game, steamcmd, and the Steam runtime are
 # downloaded by the app on the player's Mac.
@@ -27,7 +27,6 @@
 #   VERSION                    the version (default: the newest v* tag, else 0.0.0-dev)
 #   CS2METAL_REPOSITORY        owner/name whose releases update the app (default:
 #                              GITHUB_REPOSITORY, else the origin remote)
-#   CS2METAL_REQUIRE_NATIVE=1  fail if the native host cannot be built
 #   CS2METAL_SIGN_IDENTITY     a "Developer ID Application" identity; without it the
 #                              app is signed ad hoc and macOS asks people to allow it
 #                              in System Settings the first time
@@ -76,27 +75,17 @@ if ! matches "$glibc"; then
     glibc="$CS2METAL_GLIBC_FROM"
 fi
 
-native=0
 if [ "$skip_build" = 0 ]; then
-    say "building the Rosetta 2 host"
-    rustup target list --installed | grep -qx x86_64-apple-darwin || rustup target add x86_64-apple-darwin
-    cargo build --release --target x86_64-apple-darwin -p cs2metal --locked
-    say "building the native host"
+    say "building the host"
     cargo build --release -p cs2metal --locked
     say "building the launcher"
     (cd launcher && swift build -c release --arch arm64 --product CS2Metal && swift build -c release --arch arm64 --product make-artwork)
 fi
-rosetta_bin="target/x86_64-apple-darwin/release/cs2metal"
-native_bin="target/release/cs2metal"
-[ -x "$rosetta_bin" ] || fail "no Rosetta 2 host at $rosetta_bin"
+host_bin="target/release/cs2metal"
+[ -x "$host_bin" ] || fail "no host at $host_bin"
 # The arm64 build runs guest code only with FEXCore linked in.
-if [ -x "$native_bin" ] && [ "$(nm "$native_bin" 2> /dev/null | grep -c FEXCore)" -gt 0 ]; then
-    native=1
-elif [ "${CS2METAL_REQUIRE_NATIVE:-0}" = 1 ]; then
-    fail "the native host was built without FEXCore: run tools/fex-build.sh first"
-else
-    say "no FEXCore in the arm64 build: the app carries the Rosetta 2 host only"
-fi
+[ "$(nm "$host_bin" 2> /dev/null | grep -c FEXCore)" -gt 0 ] ||
+    fail "the host was built without FEXCore: run tools/fex-build.sh, then this again"
 bin_path="$(cd launcher && swift build -c release --arch arm64 --show-bin-path)"
 launcher_bin="$bin_path/CS2Metal"
 artwork_bin="$bin_path/make-artwork"
@@ -121,12 +110,9 @@ for library in ld-linux-x86-64.so.2 libc.so.6 libdl.so.2 libm.so.6 libpthread.so
 done
 install -m 755 tools/low-preset.sh "$contents/Resources/scripts/low-preset.sh"
 
-tools/host-bundle.sh "$contents/Helpers/cs2metal.app" "$rosetta_bin" "$version" local.cs2metal.host
+# The native host's identifier, which Metal keys its shader cache by.
+tools/host-bundle.sh "$contents/Helpers/cs2metal.app" "$host_bin" "$version" local.cs2metal.native
 cp "$dist/artwork/AppIcon.icns" "$contents/Helpers/cs2metal.app/Contents/Resources/icon.icns"
-if [ "$native" = 1 ]; then
-    tools/host-bundle.sh "$contents/Helpers/cs2metal-native.app" "$native_bin" "$version" local.cs2metal.native
-    cp "$dist/artwork/AppIcon.icns" "$contents/Helpers/cs2metal-native.app/Contents/Resources/icon.icns"
-fi
 
 ditto "$sdl" "$contents/Frameworks/SDL3.framework"
 rm -rf "$contents/Frameworks/SDL3.framework/Headers" "$contents/Frameworks/SDL3.framework/Versions/Current/Headers" \
@@ -144,13 +130,20 @@ cat > "$contents/Resources/vulkan/icd.d/MoltenVK_icd.json" << JSON
 JSON
 cp "$sdk/bin/vulkaninfo" "$contents/Helpers/vulkaninfo"
 install_name_tool -add_rpath @executable_path/../Frameworks "$contents/Helpers/vulkaninfo" 2> /dev/null || true
+# Only the arm64 slices: nothing in the app runs under Rosetta.
+for binary in "$contents/Frameworks/libvulkan.1.dylib" "$contents/Frameworks/libMoltenVK.dylib" \
+    "$contents/Frameworks/SDL3.framework/Versions/A/SDL3" "$contents/Helpers/vulkaninfo"; do
+    case "$(lipo -archs "$binary")" in
+        *x86_64*) lipo -thin arm64 "$binary" -output "$binary.thin" && mv "$binary.thin" "$binary" ;;
+    esac
+done
 
 cp LICENSE "$contents/Resources/licenses/cs2metal-GPL-3.0.txt"
 cp launcher/THIRD_PARTY.md "$contents/Resources/licenses/THIRD_PARTY.md"
 cp "$sdl/Resources/LICENSE.txt" "$contents/Resources/licenses/SDL3-zlib.txt"
 [ -f "$sdk/../Licenses/LICENSE.txt" ] && cp "$sdk/../Licenses/LICENSE.txt" "$contents/Resources/licenses/VulkanSDK.txt"
 fex_license="${CS2METAL_FEX_DIR:-$HOME/cs2-metal/src/fex-native}/FEX/LICENSE"
-[ "$native" = 1 ] && [ -f "$fex_license" ] && cp "$fex_license" "$contents/Resources/licenses/FEX-MIT.txt"
+[ -f "$fex_license" ] && cp "$fex_license" "$contents/Resources/licenses/FEX-MIT.txt"
 
 cat > "$contents/Info.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>

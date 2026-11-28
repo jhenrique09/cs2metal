@@ -1,8 +1,7 @@
 import Foundation
 
 /// The host program's own commands, which the app runs before a start: the
-/// integrity baseline and the guest shims. Either host can run them; the
-/// native one needs no Rosetta, so it is preferred.
+/// integrity baseline and the guest shims.
 public struct HostTools: Sendable {
     public let bundle: BundledFiles
     public let layout: Layout
@@ -14,17 +13,12 @@ public struct HostTools: Sendable {
         self.steam = steam
     }
 
-    public var program: URL? {
-        let engines = bundle.engines
-        let rosetta = SystemCheck.rosettaInstalled
-        let order: [Engine] = [.native, .rosetta]
-        return order.first { engines.contains($0) && ($0 == .native || rosetta) }.map(bundle.hostProgram)
-    }
+    public var program: URL? { bundle.hasHost ? bundle.hostProgram : nil }
 
     /// Hashes every file of the installation into the baseline the host
     /// verifies before each start. Reports the gigabytes hashed so far.
     public func recordBaseline(hashed: (@Sendable (Double) -> Void)? = nil) async throws {
-        guard let program else { throw SetupError.hostMissing(.native) }
+        guard let program else { throw SetupError.hostMissing }
         try FileManager.default.createDirectory(at: layout.baseline.deletingLastPathComponent(), withIntermediateDirectories: true)
         do {
             try await ProcessRunner.check(program, ["baseline", "record", layout.game.path,
@@ -42,7 +36,7 @@ public struct HostTools: Sendable {
     /// Cheap enough to do before every start, so a game or Steam update that
     /// changes either library never needs a rebuild.
     public func makeShims() async throws {
-        guard let program else { throw SetupError.hostMissing(.native) }
+        guard let program else { throw SetupError.hostMissing }
         try FileManager.default.createDirectory(at: layout.shims, withIntermediateDirectories: true)
         do {
             try await ProcessRunner.check(program, ["shims", "--game-dir", layout.game.path,

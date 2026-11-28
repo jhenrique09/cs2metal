@@ -81,8 +81,7 @@ public struct SteamPaths: Sendable {
 /// The files the app carries, laid out by tools/package-app.sh.
 ///
 ///     CS2 Metal.app/Contents/
-///       Helpers/cs2metal.app            the Rosetta 2 host (x86-64)
-///       Helpers/cs2metal-native.app     the native host (arm64, FEXCore)
+///       Helpers/cs2metal.app            the host: arm64, with FEXCore as its CPU
 ///       Helpers/vulkaninfo              to read the graphics device's ids
 ///       Frameworks/SDL3.framework, libvulkan.1.dylib, libMoltenVK.dylib
 ///       Resources/guest/                the guest's C library (six libraries)
@@ -108,13 +107,11 @@ public struct BundledFiles: Sendable {
     public var frameworks: URL { contents.appendingPathComponent("Frameworks", isDirectory: true) }
     public var resources: URL { contents.appendingPathComponent("Resources", isDirectory: true) }
 
-    public func hostApp(_ engine: Engine) -> URL {
-        helpers.appendingPathComponent(engine == .native ? "cs2metal-native.app" : "cs2metal.app", isDirectory: true)
-    }
-
-    public func hostProgram(_ engine: Engine) -> URL {
-        hostApp(engine).appendingPathComponent("Contents/MacOS/cs2metal")
-    }
+    /// The host, in a bundle of its own (tools/host-bundle.sh), so that macOS
+    /// offers the game Game Mode and Metal keeps its shader cache apart.
+    public var hostApp: URL { helpers.appendingPathComponent("cs2metal.app", isDirectory: true) }
+    public var hostProgram: URL { hostApp.appendingPathComponent("Contents/MacOS/cs2metal") }
+    public var hasHost: Bool { FileManager.default.isExecutableFile(atPath: hostProgram.path) }
 
     public var vulkaninfo: URL { helpers.appendingPathComponent("vulkaninfo") }
     public var guest: URL { resources.appendingPathComponent("guest", isDirectory: true) }
@@ -122,22 +119,13 @@ public struct BundledFiles: Sendable {
     public var vulkanLoader: URL { frameworks.appendingPathComponent("libvulkan.1.dylib") }
     public var icd: URL { resources.appendingPathComponent("vulkan/icd.d/MoltenVK_icd.json") }
     public var lowPreset: URL { resources.appendingPathComponent("scripts/low-preset.sh") }
-
-    /// The hosts this app carries: a build for testing may lack one.
-    public var engines: [Engine] {
-        Engine.allCases.filter { FileManager.default.isExecutableFile(atPath: hostProgram($0).path) }
-    }
 }
 
-/// The two hosts that run the game's x86-64 code.
-public enum Engine: String, CaseIterable, Sendable, Codable {
-    /// The x86-64 host, under Rosetta 2: the one played online, with the Steam overlay.
-    case rosetta
-    /// The arm64 host with FEXCore: no Rosetta; offline and without the overlay
-    /// for now (docs/NATIVE_HOST.md).
-    case native
-
-    public var bundleIdentifier: String {
-        self == .native ? "local.cs2metal.native" : "local.cs2metal.host"
-    }
+/// The host's bundle identifier, which Metal keys its shader cache by: the
+/// native host's since 28 November 2026 (tools/host-bundle.sh).
+public enum Host {
+    public static let bundleIdentifier = "local.cs2metal.native"
+    /// The Rosetta 2 host that run.sh starts from a checkout, whose game counts
+    /// as running too.
+    public static let legacyBundleIdentifiers = ["local.cs2metal.host"]
 }

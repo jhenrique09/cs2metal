@@ -3,8 +3,8 @@
 <!--
   What the hosts need under the hardened runtime, which a Developer ID
   signature turns on (tools/package-app.sh uses this file only then):
-  - JIT and unsigned executable memory: the native host's FEXCore writes the
-    code it translates; the Rosetta host maps the game's x86-64 code.
+  - JIT and unsigned executable memory: the host's FEXCore writes the code it
+    translates.
   - Library validation off: the game loads Valve's steamclient.dylib and the
     Steam overlay, which another developer signed.
   - DYLD environment variables: the Steam overlay is inserted with

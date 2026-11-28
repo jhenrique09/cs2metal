@@ -203,7 +203,7 @@ struct LaunchTests {
 
     @Test func anOnlineStartPassesNoInsecureAndPointsAtTheBundledLibraries() {
         let plan = GameLauncher.plan(bundle: bundle, layout: layout, steam: steam,
-                                     options: LaunchOptions(engine: .rosetta, online: true, extraArguments: "+map de_dust2 -novid"),
+                                     options: LaunchOptions(online: true, extraArguments: "+map de_dust2 -novid"),
                                      now: Date(timeIntervalSince1970: 0), base: ["HOME": "/Users/user", "DYLD_X": "1", "VULKAN_SDK": "/x"])
         #expect(plan.online)
         #expect(!plan.arguments.contains("-insecure"))
@@ -216,23 +216,18 @@ struct LaunchTests {
         #expect(plan.environment["VK_DRIVER_FILES"]?.hasSuffix("Resources/vulkan/icd.d/MoltenVK_icd.json") == true)
         #expect(plan.environment["CS2METAL_LOG"]?.hasPrefix("/Users/user/cs2-metal/logs/cs2-") == true)
         #expect(plan.environment["CS2METAL_NO_INTRO"] == "1")
+        #expect(plan.environment["CS2METAL_NO_OVERLAY"] == "1")
         #expect(plan.environment["DYLD_X"] == nil)
         #expect(plan.environment["VULKAN_SDK"] == nil)
-        // No overlay renderer at that Steam: none inserted.
         #expect(plan.environment["DYLD_INSERT_LIBRARIES"] == nil)
         #expect(plan.environment["HOME"] == "/Users/user")
     }
 
-    @Test func offlineAndTheNativeEngineStartWithInsecure() {
+    @Test func anOfflineStartPassesInsecure() {
         let offline = GameLauncher.plan(bundle: bundle, layout: layout, steam: steam,
-                                        options: LaunchOptions(engine: .rosetta, online: false), base: [:])
+                                        options: LaunchOptions(online: false), base: [:])
+        #expect(!offline.online)
         #expect(offline.arguments.contains("-insecure"))
-        let native = GameLauncher.plan(bundle: bundle, layout: layout, steam: steam,
-                                       options: LaunchOptions(engine: .native, online: true), base: [:])
-        #expect(!native.online)
-        #expect(native.arguments.contains("-insecure"))
-        #expect(native.environment["CS2METAL_NO_OVERLAY"] == "1")
-        #expect(native.hostApp.lastPathComponent == "cs2metal-native.app")
     }
 
     @Test func typedOptionsAreSplitLikeAShell() {

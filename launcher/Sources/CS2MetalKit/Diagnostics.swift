@@ -12,9 +12,8 @@ public enum Diagnostics {
 
         add("CS2 Metal", "\(AppVersion.current) (\(AppVersion.commit ?? "no commit"))")
         add("Mac", "\(SystemCheck.chip), macOS \(SystemCheck.systemVersion), Apple silicon: \(SystemCheck.isAppleSilicon)")
-        add("Rosetta 2", SystemCheck.rosettaInstalled ? "installed" : "not installed")
         add("App location", "\(SystemCheck.placement(of: bundle.contents.deletingLastPathComponent()))")
-        add("Engines carried", bundle.engines.map(\.rawValue).joined(separator: ", "))
+        add("Host", bundle.hasHost ? "carried" : "missing")
         add("Data folder", tidy(layout.home))
         if let free = SystemCheck.freeSpace(at: layout.home) { add("Free there", ByteFormat.string(free)) }
 

@@ -22,7 +22,7 @@ struct HomeView: View {
                     } else {
                         Chip(text: L("home.offline"), systemImage: "person.2.fill", tint: Theme.secondary)
                     }
-                    Chip(text: model.engine.displayName, systemImage: "cpu")
+                    Chip(text: "Apple silicon", systemImage: "cpu")
                 }
                 .padding(.top, 14)
                 ActionArea()

@@ -41,24 +41,10 @@ struct SettingsView: View {
                                 Text(L("settings.mode.offline")).tag(false)
                             }
                             .pickerStyle(.segmented).labelsHidden().frame(width: 260)
-                            .disabled(model.engine == .native)
                         }
-                        Text(model.engine == .native ? L("settings.mode.nativeNote")
-                            : prefs.online ? L("settings.mode.onlineNote") : L("settings.mode.offlineNote"))
+                        Text(prefs.online ? L("settings.mode.onlineNote") : L("settings.mode.offlineNote"))
                             .font(.system(size: 11.5)).foregroundStyle(Theme.tertiary)
                             .fixedSize(horizontal: false, vertical: true)
-                        if model.bundle.engines.count > 1 {
-                            row(L("settings.engine")) {
-                                Picker("", selection: $prefs.engine) {
-                                    ForEach(model.bundle.engines, id: \.self) { Text($0.displayName).tag($0) }
-                                }
-                                .labelsHidden().frame(width: 260)
-                            }
-                            Text(model.engine.summary).font(.system(size: 11.5)).foregroundStyle(Theme.tertiary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        OptionToggle(isOn: $prefs.overlay, title: L("settings.overlay"), detail: L("settings.overlay.detail"))
-                            .disabled(model.engine == .native)
                         VStack(alignment: .leading, spacing: 6) {
                             Text(L("settings.launchOptions")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
                             TextField("+fps_max 0", text: $prefs.launchOptions)

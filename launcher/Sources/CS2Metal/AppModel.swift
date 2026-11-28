@@ -40,7 +40,6 @@ struct Session {
 struct Requirements: Equatable {
     var appleSilicon = SystemCheck.isAppleSilicon
     var system = SystemCheck.systemIsSupported
-    var rosetta = false
     var free: Int64?
     var needed: Int64 = 0
     var steam: SteamClient.Status = .notInstalled
@@ -48,9 +47,7 @@ struct Requirements: Equatable {
 
     var spaceOK: Bool { needed == 0 || (free ?? 0) >= needed }
 
-    func met(engine: Engine) -> Bool {
-        appleSilicon && system && (engine == .native || rosetta) && spaceOK && steam == .ready
-    }
+    var met: Bool { appleSilicon && system && spaceOK && steam == .ready }
 }
 
 enum InstallStepID: Int, CaseIterable, Identifiable {
@@ -108,7 +105,6 @@ final class AppModel {
     var countdown: Int?
     var showSettings = false
     var showOnlineRisk = false
-    var rosettaBusy = false
     var steamInstall: Double?? = nil
     var shortcutBusy = false
     var shortcutAdded = false
@@ -141,8 +137,7 @@ final class AppModel {
     var steam: SteamClient { SteamClient(paths: steamPaths) }
     var steamcmd: SteamCMD { SteamCMD(directory: layout.steamcmd) }
     var host: HostTools { HostTools(bundle: bundle, layout: layout, steam: steamPaths) }
-    var engine: Engine { bundle.engines.contains(prefs.engine) ? prefs.engine : (bundle.engines.first ?? prefs.engine) }
-    var playsOnline: Bool { prefs.online && engine != .native }
+    var playsOnline: Bool { prefs.online }
     var isBusy: Bool { activity != nil || session != nil }
 
     // MARK: - Start
@@ -205,7 +200,6 @@ final class AppModel {
         let gamePresent = installation.game
         let value = await Task.detached { () -> Requirements in
             var r = Requirements()
-            r.rosetta = SystemCheck.rosettaInstalled
             r.free = SystemCheck.freeSpace(at: layout.home)
             r.needed = gamePresent ? 0 : SteamApp.freeBytesForDownload
             r.steam = steam.status
@@ -213,15 +207,6 @@ final class AppModel {
             return r
         }.value
         requirements = value
-    }
-
-    func installRosetta() {
-        rosettaBusy = true
-        Task {
-            do { try await SystemCheck.installRosetta() } catch { show(error, title: L("requirements.rosetta.failed")) }
-            rosettaBusy = false
-            await refreshRequirements()
-        }
     }
 
     func installSteam() {
@@ -546,9 +531,8 @@ final class AppModel {
 
             activity = Activity(title: L("activity.starting"))
             let plan = GameLauncher.plan(bundle: bundle, layout: layout, steam: steamPaths, options: LaunchOptions(
-                engine: engine, online: playsOnline, extraArguments: prefs.launchOptions, overlay: prefs.overlay))
-            guard FileManager.default.fileExists(atPath: plan.hostApp.path) else { throw SetupError.hostMissing(engine) }
-            if engine == .rosetta, !SystemCheck.rosettaInstalled { throw SetupError.host(L("error.noRosetta")) }
+                online: playsOnline, extraArguments: prefs.launchOptions))
+            guard bundle.hasHost else { throw SetupError.hostMissing }
             let app = try await GameLauncher.start(plan)
             session = Session(app: app, plan: plan, started: Date())
             activity = nil

@@ -4,15 +4,13 @@ import Foundation
 /// Everything one start of the game needs, decided before the host starts.
 public struct LaunchPlan: Sendable, Equatable {
     public var hostApp: URL
-    public var engine: Engine
     public var arguments: [String]
     public var environment: [String: String]
     public var log: URL
     public var online: Bool
 
-    public init(hostApp: URL, engine: Engine, arguments: [String], environment: [String: String], log: URL, online: Bool) {
+    public init(hostApp: URL, arguments: [String], environment: [String: String], log: URL, online: Bool) {
         self.hostApp = hostApp
-        self.engine = engine
         self.arguments = arguments
         self.environment = environment
         self.log = log
@@ -21,22 +19,17 @@ public struct LaunchPlan: Sendable, Equatable {
 }
 
 public struct LaunchOptions: Sendable, Equatable {
-    public var engine: Engine
     /// Online is the default, by the owner's decision of 27 November 2026
     /// (docs/ONLINE_DEFAULT_DECISION.md); offline passes -insecure, which keeps
     /// the game off servers secured by Valve Anti-Cheat.
     public var online: Bool
     /// More engine arguments, as the person types them.
     public var extraArguments: String
-    public var overlay: Bool
     public var intro: Bool
 
-    public init(engine: Engine = .rosetta, online: Bool = true, extraArguments: String = "",
-                overlay: Bool = true, intro: Bool = false) {
-        self.engine = engine
+    public init(online: Bool = true, extraArguments: String = "", intro: Bool = false) {
         self.online = online
         self.extraArguments = extraArguments
-        self.overlay = overlay
         self.intro = intro
     }
 }
@@ -45,10 +38,7 @@ public enum GameLauncher {
     /// The plan run.sh would follow, for the files of this app.
     public static func plan(bundle: BundledFiles, layout: Layout, steam: SteamPaths, options: LaunchOptions,
                             now: Date = Date(), base: [String: String] = ProcessInfo.processInfo.environment) -> LaunchPlan {
-        // The native host is experimental: always offline, without the Steam
-        // overlay, which is inserted into the Rosetta host only (run.sh -native).
-        let native = options.engine == .native
-        let online = options.online && !native
+        let online = options.online
         var environment = base.filter { key, _ in
             !key.hasPrefix("DYLD_") && !key.hasPrefix("VK_") && key != "VULKAN_SDK" && !key.hasPrefix("CS2METAL_APP")
         }
@@ -57,13 +47,9 @@ public enum GameLauncher {
         environment["VK_DRIVER_FILES"] = bundle.icd.path
         environment["CS2METAL_STEAMCLIENT"] = steam.clientLibrary.path
         if !options.intro { environment["CS2METAL_NO_INTRO"] = "1" }
-        if options.overlay, !native, FileManager.default.fileExists(atPath: steam.overlayRenderer.path) {
-            environment["DYLD_INSERT_LIBRARIES"] = steam.overlayRenderer.path
-            environment["SteamAppId"] = "\(SteamApp.id)"
-            environment["SteamGameId"] = "\(SteamApp.id)"
-        } else {
-            environment["CS2METAL_NO_OVERLAY"] = "1"
-        }
+        // The Steam overlay was inserted into the Rosetta 2 host only; into the
+        // native host it is untried, so it stays out.
+        environment["CS2METAL_NO_OVERLAY"] = "1"
         let stamp = DateFormatter()
         stamp.locale = Locale(identifier: "en_US_POSIX")
         stamp.dateFormat = "yyyyMMdd-HHmmss"
@@ -83,7 +69,7 @@ public enum GameLauncher {
         if !online { arguments.append("-insecure") }
         arguments += ["-condebug", "-nojoy"]
         arguments += splitArguments(options.extraArguments)
-        return LaunchPlan(hostApp: bundle.hostApp(options.engine), engine: options.engine, arguments: arguments,
+        return LaunchPlan(hostApp: bundle.hostApp, arguments: arguments,
                           environment: environment, log: log, online: online)
     }
 
@@ -190,8 +176,8 @@ public enum GameLauncher {
     /// The game's host if it runs, started by this app or otherwise.
     @MainActor
     public static func runningGame() -> NSRunningApplication? {
-        Engine.allCases.lazy.compactMap {
-            NSRunningApplication.runningApplications(withBundleIdentifier: $0.bundleIdentifier).first
+        ([Host.bundleIdentifier] + Host.legacyBundleIdentifiers).lazy.compactMap {
+            NSRunningApplication.runningApplications(withBundleIdentifier: $0).first
         }.first
     }
 }

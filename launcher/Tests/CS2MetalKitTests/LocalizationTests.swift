@@ -33,9 +33,9 @@ struct LocalizationTests {
             let text = try String(contentsOf: file, encoding: .utf8)
             for match in text.matches(of: /L\("([a-zA-Z0-9_.]+)"/) { used.insert(String(match.1)) }
         }
-        used.formUnion(["engine.native", "engine.rosetta", "engine.native.summary", "engine.rosetta.summary"])
         #expect(used.count > 150)
         #expect(used.subtracting(english.keys).isEmpty, "missing: \(used.subtracting(english.keys).sorted())")
+        #expect(Set(english.keys).subtracting(used).isEmpty, "unused: \(Set(english.keys).subtracting(used).sorted())")
     }
 
     @Test func theSystemLanguageResolvesToPortugueseOrEnglish() {

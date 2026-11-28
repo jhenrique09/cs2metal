@@ -135,7 +135,7 @@ public enum SetupError: Error, Equatable, LocalizedError {
     case steamcmd(String)
     case runtimeChecksum
     case runtimeMissing
-    case hostMissing(Engine)
+    case hostMissing
     case host(String)
     case notEnoughSpace(needed: Int64, free: Int64)
     case steamNotInstalled
@@ -148,7 +148,7 @@ public enum SetupError: Error, Equatable, LocalizedError {
         case let .steamcmd(message): return L("error.steamcmd", SteamCMDFailure.explain(message))
         case .runtimeChecksum: return L("error.runtimeChecksum")
         case .runtimeMissing: return L("error.runtimeMissing")
-        case let .hostMissing(engine): return L("error.hostMissing", engine.displayName)
+        case .hostMissing: return L("error.hostMissing")
         case let .host(message): return L("error.host", message)
         case let .notEnoughSpace(needed, free):
             return L("error.notEnoughSpace", ByteFormat.string(needed), ByteFormat.string(free))

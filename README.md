@@ -71,7 +71,8 @@ it, and drag **CS2 Metal** to Applications. Open it and follow it: it checks the
 Mac, installs Steam for macOS if needed, downloads the Linux build of the game
 from Steam's servers, and offers to add the game to your Steam library. After
 that, opening CS2 Metal brings the game and itself up to date and starts the
-game. Nothing else is needed: no Xcode, Rust, Vulkan SDK, or Docker. The first
+game. Nothing else is needed: no Rosetta, Xcode, Rust, Vulkan SDK, or Docker;
+the app runs the game on the native arm64 host. The first
 time, macOS may ask you to allow the app in System Settings, Privacy & Security.
 [docs/STANDALONE_APP.md](docs/STANDALONE_APP.md) describes what it does.
 

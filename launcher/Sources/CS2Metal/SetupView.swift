@@ -159,8 +159,6 @@ struct RequirementsStep: View {
                                        ? L("requirements.mac.ok", SystemCheck.chip, SystemCheck.systemVersion)
                                        : L("requirements.mac.no")) { EmptyView() }
                     Divider().overlay(Theme.panelStroke)
-                    rosettaRow(r)
-                    Divider().overlay(Theme.panelStroke)
                     spaceRow(r)
                     Divider().overlay(Theme.panelStroke)
                     steamRow(r)
@@ -171,39 +169,18 @@ struct RequirementsStep: View {
             HStack {
                 Button(L("common.back")) { model.goTo(.welcome) }.buttonStyle(SecondaryButtonStyle())
                 Spacer()
-                if !r.met(engine: model.engine) {
+                if !r.met {
                     Text(L("requirements.waiting")).font(.system(size: 12)).foregroundStyle(Theme.tertiary)
                 }
                 Button(model.installation.game ? L("requirements.continueExisting") : L("requirements.continue")) {
                     model.beginInstall()
                 }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(!r.met(engine: model.engine))
+                .disabled(!r.met)
                 .keyboardShortcut(.defaultAction)
             }
         }
         .onAppear { model.watchRequirements() }
-    }
-
-    @ViewBuilder private func rosettaRow(_ r: Requirements) -> some View {
-        let needed = model.engine == .rosetta
-        RequirementRow(status: r.rosetta ? .done : needed ? .warning : .info,
-                       title: L("requirements.rosetta"),
-                       detail: r.rosetta ? L("requirements.rosetta.ok")
-                           : needed ? L("requirements.rosetta.missing") : L("requirements.rosetta.native")) {
-            if !r.rosetta {
-                HStack(spacing: 8) {
-                    if model.bundle.engines.contains(.native), needed {
-                        Button(L("requirements.rosetta.useNative")) { model.prefs.engine = .native }
-                            .buttonStyle(GhostButtonStyle())
-                    }
-                    Button(model.rosettaBusy ? L("requirements.rosetta.installing") : L("requirements.rosetta.install")) {
-                        model.installRosetta()
-                    }
-                    .buttonStyle(SecondaryButtonStyle()).disabled(model.rosettaBusy)
-                }
-            }
-        }
     }
 
     @ViewBuilder private func spaceRow(_ r: Requirements) -> some View {

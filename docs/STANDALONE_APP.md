@@ -11,6 +11,13 @@ stay for building from a checkout and share the same files under
 Distributing the built app is the owner's
 [decision](RELEASE_DISTRIBUTION_DECISION.md) of 28 November 2026.
 
+## The host
+
+The app carries only the native host: arm64, with FEXCore as its CPU
+([native host](NATIVE_HOST.md)), in `Contents/Helpers/cs2metal.app` with the
+identifier `local.cs2metal.native`. It needs no Rosetta, and the libraries it
+loads (SDL 3, the Vulkan loader, MoltenVK) are carried as arm64 only.
+
 ## Why an app
 
 The scripts need the Xcode command line tools, rustup, the Vulkan SDK, and
@@ -25,7 +32,7 @@ Valve's servers. Nothing of Valve's is in the app.
 | When | What |
 | --- | --- |
 | First start from the disk image or Downloads | Asks to be moved to Applications (`SystemCheck.moveToApplications`): from a disk image, or from the read-only copy macOS makes of an unmoved download, it can neither update itself nor be found by Steam. |
-| Setup, step 2 | Checks the Mac: Apple silicon and macOS 14 or newer; Rosetta 2 for the Rosetta host, with a button that runs `softwareupdate --install-rosetta` (macOS asks for a password), or the native host instead; free space where the game goes, which can be moved (an external disk works); Steam for macOS installed, set up, and signed in once, with a button that installs it from Valve's own disk image. The page reads everything again every two seconds. |
+| Setup, step 2 | Checks the Mac: Apple silicon and macOS 14 or newer (no Rosetta: the host, steamcmd, and Steam are all arm64); free space where the game goes, which can be moved (an external disk works); Steam for macOS installed, set up, and signed in once, with a button that installs it from Valve's own disk image. The page reads everything again every two seconds. |
 | Setup, step 3 | Downloads steamcmd, then the Linux build with `+@sSteamCmdForcePlatformType linux` and an anonymous sign-in, with its progress, speed, and time left read from steamcmd's output (run under a pseudo-terminal so that it reports as it goes); then the runtime, checked against Valve's published checksums; then writes the shims and records the integrity baseline. Pausing stops steamcmd, which resumes where it stopped. An installation made by `install.sh` is found and used as it is. |
 | Setup, step 4 | Offers to add the app to Steam's library and to start the game whenever the app opens. |
 | Every start | Checks GitHub for a newer release of the app and, unless turned off, installs it and starts again; asks steamcmd which build Steam offers and updates the game and the baseline if it differs; opens Steam if needed and waits for it to sign in (read from its connection log), at most a minute or until told to go on; writes the shims; applies the low video preset on the first launch only (`tools/low-preset.sh`); keeps the last console log; starts the host. |
@@ -49,9 +56,10 @@ redirect output, so the host writes its log where `CS2METAL_LOG` says.
 The plan of a start is the one `run.sh` follows, with the app's own files:
 the guest's C library inside the app, the shims in `data/shims`, SDL 3, the
 Vulkan loader, and MoltenVK from the app's `Frameworks` (`CS2METAL_SDL3`,
-`CS2METAL_VULKAN_LOADER`, `VK_DRIVER_FILES`), online unless offline is chosen,
-and the native host always offline and without the Steam overlay, as in
-`run.sh -native`. Before the first online start the app says what online play
+`CS2METAL_VULKAN_LOADER`, `VK_DRIVER_FILES`), and online unless offline is
+chosen. The app carries one host, the native arm64 one, and offers no other
+([decision](NATIVE_APP_DECISION.md)); the Steam overlay stays out of it until
+it is tried there. Before the first online start the app says what online play
 risks, as the [policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) does, and offers
 offline instead.
 
