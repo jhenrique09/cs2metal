@@ -18,7 +18,11 @@ cargo build --release -p cs2metal      # the arm64 host, with FEXCore linked in
 ```
 
 `run.sh -native` starts the checkout's arm64 build with the checkout's guest
-library, always with `-insecure` and without the Steam overlay. The installed
+library, always with `-insecure` and without the Steam overlay. It runs the
+build from a bundle of its own, `target/release/cs2metal-native.app`, made on
+the way: macOS offers Game Mode only to a bundled game, and Metal keeps a
+bundle's shader cache apart, where a bare program shares one cache with every
+other bare program, any of which can empty it. The installed
 Rosetta host is not touched and stays what `run.sh` starts without the option.
 The first start of a new build shows a black screen for some minutes while
 MoltenVK compiles its pipeline cache for Metal; it is not stuck.

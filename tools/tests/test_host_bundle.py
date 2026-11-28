@@ -40,6 +40,15 @@ class HostBundleTests(unittest.TestCase):
             self.assertIs(info["GCSupportsGameMode"], True)
             self.assertIn("voice chat", info["NSMicrophoneUsageDescription"])
 
+    def test_an_identifier_can_be_given_for_a_second_host(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            app, done = self.bundle(Path(root), "abc1234", "local.cs2metal.native")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            with (app / "Contents" / "Info.plist").open("rb") as file:
+                info = plistlib.load(file)
+            self.assertEqual(info["CFBundleIdentifier"], "local.cs2metal.native")
+            self.assertEqual(info["CFBundleShortVersionString"], "abc1234")
+
     def test_the_program_runs_from_inside_the_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             app, _ = self.bundle(Path(root))

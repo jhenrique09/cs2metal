@@ -78,10 +78,17 @@ done
 # the Rosetta host only.
 if [ "$native" = 1 ]; then
     [ -f "$here/Cargo.toml" ] || fail "-native starts the checkout's build: run it from the checkout"
-    host_bin="$here/target/release/cs2metal"
+    built="$here/target/release/cs2metal"
     guest_dir="$here/target/guest-glibc"
-    [ -x "$host_bin" ] && file "$host_bin" | grep -q arm64 ||
+    [ -x "$built" ] && file "$built" | grep -q arm64 ||
         fail "the native host is not built: run tools/fex-build.sh, then cargo build --release -p cs2metal"
+    # In a bundle of its own, so that macOS offers it Game Mode and Metal keeps
+    # its shader cache apart from every other program's (host-bundle.sh).
+    native_app="$here/target/release/cs2metal-native.app"
+    host_bin="$native_app/Contents/MacOS/cs2metal"
+    if [ ! -x "$host_bin" ] || [ "$built" -nt "$host_bin" ]; then
+        "$helpers/host-bundle.sh" "$native_app" "$built" native local.cs2metal.native
+    fi
     [ -f "$guest_dir/ld-linux-x86-64.so.2" ] || fail "the guest's C library is not in $guest_dir: run ./build.sh"
     online=0
     export CS2METAL_NO_OVERLAY=1

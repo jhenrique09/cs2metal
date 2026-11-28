@@ -2,7 +2,7 @@
 # Puts the host program into an application bundle, so that macOS sees the game
 # as a game.
 #
-#   tools/host-bundle.sh <bundle.app> <host-program> [<version>]
+#   tools/host-bundle.sh <bundle.app> <host-program> [<version> [<identifier>]]
 #
 # A program outside a bundle has no Info.plist, and macOS takes what it knows
 # of an application from that file. Game Mode, which gives a full-screen game
@@ -18,13 +18,20 @@
 # Resources/icon.icns is there already or is put there afterwards, is the
 # bundle's.
 #
+# The identifier (default local.cs2metal.host) is also what Metal keys its
+# shader cache by. A program outside a bundle shares one cache with every other
+# such program, and any of them can empty it: the next start then compiles the
+# game's shaders again, minutes of black screen. The native arm64 host gets a
+# bundle and an identifier of its own (local.cs2metal.native) for that reason.
+#
 # The microphone line is what macOS shows when the game first asks for the
 # microphone, for voice chat; an application without one is refused it.
 set -euo pipefail
 
-app="${1:?usage: host-bundle.sh <bundle.app> <host-program> [<version>]}"
-program="${2:?usage: host-bundle.sh <bundle.app> <host-program> [<version>]}"
+app="${1:?usage: host-bundle.sh <bundle.app> <host-program> [<version> [<identifier>]]}"
+program="${2:?usage: host-bundle.sh <bundle.app> <host-program> [<version> [<identifier>]]}"
 version="${3:-0}"
+identifier="${4:-local.cs2metal.host}"
 
 [ -f "$program" ] || {
     echo "host-bundle: no host program at $program" >&2
@@ -42,7 +49,7 @@ cat > "$app/Contents/Info.plist.new" << PLIST
 <dict>
     <key>CFBundleName</key><string>Counter-Strike 2</string>
     <key>CFBundleDisplayName</key><string>Counter-Strike 2</string>
-    <key>CFBundleIdentifier</key><string>local.cs2metal.host</string>
+    <key>CFBundleIdentifier</key><string>$identifier</string>
     <key>CFBundleExecutable</key><string>cs2metal</string>
     <key>CFBundleIconFile</key><string>icon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
