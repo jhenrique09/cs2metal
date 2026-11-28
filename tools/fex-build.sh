@@ -50,5 +50,7 @@ if [ ! -f "$dir/build/CMakeCache.txt" ]; then
         -DENABLE_OFFLINE_TELEMETRY=OFF -DBUILD_TESTING=OFF -DENABLE_CCACHE=OFF -DBUILD_THUNKS=OFF \
         -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ > /dev/null
 fi
-ninja -C "$dir/build" FEXCore JemallocDummy > /dev/null
+# Every library crates/cs2metal-fex/build.rs links: FEXCore takes FEXCore_Base
+# and the External ones privately, which a static library does not build.
+ninja -C "$dir/build" FEXCore FEXCore_Base JemallocDummy fmt xxhash softfloat_3e cephes_128bit > /dev/null
 echo "fex-build: FEXCore is built in $dir/build"
