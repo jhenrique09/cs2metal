@@ -6,6 +6,8 @@
 #   run.sh                 start the game, online
 #   run.sh +map de_dust2   extra arguments go to the engine
 #   run.sh -offline        start with -insecure: bots and unsecured servers only
+#   run.sh -native         start the native arm64 host of this checkout, with no
+#                          Rosetta; always offline (docs/NATIVE_HOST.md)
 #
 # Online is the default, by the owner's decision of 27 November 2026
 # (docs/ONLINE_DEFAULT_DECISION.md): the game starts as Steam starts it, and can
@@ -59,14 +61,32 @@ if [ -f "$here/tools/common.sh" ]; then helpers="$here/tools"; else helpers="$he
 . "$helpers/common.sh"
 
 online=1
+native=0
 engine_args=()
 for arg in "$@"; do
     case "$arg" in
         -offline) online=0 ;;
         -online) online=1 ;;
+        -native) native=1 ;;
         *) engine_args+=("$arg") ;;
     esac
 done
+
+# The native arm64 host is the checkout's own build, not an installed one, with
+# the checkout's guest library. It is experimental: it always starts offline,
+# whatever else is asked, and without the Steam overlay, which is inserted into
+# the Rosetta host only.
+if [ "$native" = 1 ]; then
+    [ -f "$here/Cargo.toml" ] || fail "-native starts the checkout's build: run it from the checkout"
+    host_bin="$here/target/release/cs2metal"
+    guest_dir="$here/target/guest-glibc"
+    [ -x "$host_bin" ] && file "$host_bin" | grep -q arm64 ||
+        fail "the native host is not built: run tools/fex-build.sh, then cargo build --release -p cs2metal"
+    [ -f "$guest_dir/ld-linux-x86-64.so.2" ] || fail "the guest's C library is not in $guest_dir: run ./build.sh"
+    online=0
+    export CS2METAL_NO_OVERLAY=1
+    say "starting the native arm64 host, without Rosetta"
+fi
 
 [ -x "$host_bin" ] || fail "cs2metal is not installed in $bin_dir: run ./install.sh, or ./build.sh, in the checkout"
 [ -d "$game_dir/game" ] || fail "the game is not in $game_dir: run ./install.sh in the checkout"

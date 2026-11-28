@@ -9,6 +9,20 @@ process with no Rosetta, and the game's three bridges bind to the native arm64
 SDL 3, Vulkan loader with MoltenVK, and Steam client library; see the record of
 the first native boots for how far the game gets.
 
+## Trying it
+
+```bash
+tools/fex-build.sh                     # FEXCore for macOS, once (a few minutes)
+cargo build --release -p cs2metal      # the arm64 host, with FEXCore linked in
+./run.sh -native                       # the game, offline; arguments go to the engine
+```
+
+`run.sh -native` starts the checkout's arm64 build with the checkout's guest
+library, always with `-insecure` and without the Steam overlay. The installed
+Rosetta host is not touched and stays what `run.sh` starts without the option.
+The first start of a new build shows a black screen for some minutes while
+MoltenVK compiles its pipeline cache for Metal; it is not stuck.
+
 ## What it is
 
 The same `cs2metal` program, built for `aarch64-apple-darwin` with FEXCore linked
