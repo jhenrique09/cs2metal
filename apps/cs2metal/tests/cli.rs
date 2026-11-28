@@ -300,3 +300,23 @@ fn run_takes_the_shims_from_a_directory_of_their_own() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("--shims-dir <SHIMS_DIR>"), "{text}");
 }
+
+#[test]
+fn cs2metal_log_takes_the_output() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let lib = dir.path().join("libfoo.so");
+    fs::write(&lib, ElfBuilder::shared_object("libfoo.so").build()).expect("write");
+    let log = dir.path().join("host.log");
+    fs::write(&log, "earlier\n").expect("write");
+    let out = cs2metal()
+        .arg("inspect")
+        .arg(&lib)
+        .env("CS2METAL_LOG", &log)
+        .output()
+        .expect("run");
+    assert!(out.status.success());
+    assert!(out.stdout.is_empty() && out.stderr.is_empty());
+    let text = fs::read_to_string(&log).expect("the log");
+    assert!(text.starts_with("earlier\n"), "{text}");
+    assert!(text.contains("soname:      libfoo.so"), "{text}");
+}

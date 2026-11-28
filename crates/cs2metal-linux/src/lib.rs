@@ -68,6 +68,24 @@ pub struct Launch {
     pub shims: Option<PathBuf>,
 }
 
+/// Sends the process's standard output and error to the end of `path`, for a
+/// host that LaunchServices starts, which cannot redirect them itself.
+pub fn redirect_output(path: &std::path::Path) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    for target in [libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+        // SAFETY: dup2 of an open descriptor onto a standard one; the file stays
+        // open for the call, and the duplicate outlives it.
+        if unsafe { libc::dup2(file.as_raw_fd(), target) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 /// Why a program could not be started.
 #[derive(Debug)]
 pub enum Error {

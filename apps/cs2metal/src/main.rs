@@ -249,6 +249,14 @@ enum BaselineAction {
 }
 
 fn main() -> ExitCode {
+    // A host that LaunchServices starts has nowhere to write: CS2METAL_LOG names
+    // a file for its output.
+    if let Some(path) = std::env::var_os("CS2METAL_LOG") {
+        let path = PathBuf::from(path);
+        if let Err(e) = cs2metal_linux::redirect_output(&path) {
+            eprintln!("cs2metal: {}: {e}", path.display());
+        }
+    }
     match run(Cli::parse()) {
         Ok(code) => code,
         Err(message) => {
