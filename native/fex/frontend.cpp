@@ -178,17 +178,19 @@ FEXCore::HostFeatures host_features() {
     return hf;
 }
 
-// rdtsc: nanoseconds of CNTVCT_EL0, scaled by its frequency.
-void tsc_timer() {
+// rdtsc: nanoseconds of CNTVCT_EL0, as the counter times numer / denom. The
+// translated code multiplies in 64 bits, so the ratio comes in lowest terms
+// (cs2metal_fex::tsc_ratio): with 1,000,000,000 over the counter's 24 MHz the
+// product passed 64 bits every 768.6 seconds of the Mac's uptime, and the
+// guest's time-stamp counter went back by as much.
+void tsc_timer(uint32_t numer, uint32_t denom) {
     static const uint64_t zero = 0;
-    uint64_t f = 0;
-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
     auto &t = FEXCore::TSCTimer;
     t.Mrs = 0xd53be040u;
     t.Isb = true;
     t.OffsetAddr = (uint64_t)(uintptr_t)&zero;
-    t.Numer = 1000000000u;
-    t.Denom = f && f <= UINT32_MAX ? (uint32_t)f : 1000000000u;
+    t.Numer = numer ? numer : 1;
+    t.Denom = denom ? denom : 1;
 }
 
 void handle_syscall(FEXCore::Core::CpuStateFrame *Frame) {
@@ -699,8 +701,9 @@ uint64_t cs2fex_guest_trampoline(uint64_t rip) {
 
 extern "C" {
 
-// Starts FEXCore. Returns 0, or -1 when it cannot run here.
-int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host) {
+// Starts FEXCore. Returns 0, or -1 when it cannot run here. rdtsc gives the
+// host's counter times tsc_numer / tsc_denom.
+int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host, uint32_t tsc_numer, uint32_t tsc_denom) {
     LogMan::Throw::InstallHandler([](const char *m) { fprintf(stderr, "cs2metal: FEXCore: %s\n", m); });
     LogMan::Msg::InstallHandler([](LogMan::DebugLevels level, const char *m) {
         if (level <= LogMan::ERROR || getenv("CS2METAL_FEX_LOG")) fprintf(stderr, "cs2metal: FEXCore: %s\n", m);
@@ -718,7 +721,7 @@ int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host) {
         if (const char *v = getenv(name)) FEXCore::Config::Set(option, v);
     FEXCore::Config::Set(FEXCore::Config::CONFIG_IS64BIT_MODE, "1");
     FEXCore::Config::Set(FEXCore::Config::CONFIG_INTERPRETER_INSTALLED, "0");
-    tsc_timer();
+    tsc_timer(tsc_numer, tsc_denom);
 
     void *stubs = mmap(nullptr, STUB_PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (stubs == MAP_FAILED) return -1;

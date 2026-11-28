@@ -106,6 +106,22 @@ The SDL, Vulkan, and Steam bridges are the Rosetta host's, through
   are host code that only the Rosetta host's guest can call directly. Each
   command is a host call.
 
+## The time-stamp counter
+
+The guest is told its time-stamp counter runs at 1,000 MHz, as on the Rosetta
+host, and the engine reads it: the tier0 and engine modules hold 90 `rdtsc`
+instructions between them. The macOS port of FEXCore makes `rdtsc` from the
+host's counter, `CNTVCT_EL0`, times a numerator and divided by a denominator,
+with a 64-bit multiply in the translated code. The frontend first gave it
+1,000,000,000 over the counter's 24,000,000 Hz. The product then passed 64 bits
+every 768.6 seconds of the Mac's uptime, and at each of those instants the
+guest's counter went back by 768.6 seconds: on 28 November 2026, 3 hours 23
+minutes after a restart, the counter as the guest saw it stood at 678 seconds
+where the true one stood at 12,207, having gone back fifteen times, once in the
+middle of a session the owner played online and left a minute later reporting
+movement that was rolled back. The frontend now gets the ratio in lowest terms
+from `cs2metal_fex::tsc_ratio`, 125 over 3, which lasts 194 years of uptime.
+
 ## Two things macOS does that a translator must know
 
 Both measured on an M1 Max with macOS 27.2.1, 28 November 2026.

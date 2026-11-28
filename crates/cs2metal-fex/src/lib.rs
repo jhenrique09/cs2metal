@@ -58,7 +58,12 @@ mod imp {
     use super::{HostcallHandler, SyscallHandler};
 
     unsafe extern "C" {
-        fn cs2fex_init(syscall: SyscallHandler, host: HostcallHandler) -> i32;
+        fn cs2fex_init(
+            syscall: SyscallHandler,
+            host: HostcallHandler,
+            tsc_numer: u32,
+            tsc_denom: u32,
+        ) -> i32;
         fn cs2fex_syscall_stub() -> u64;
         fn cs2fex_hostcall_stub() -> u64;
         fn cs2fex_run(rip: u64, rsp: u64, fs: u64) -> u64;
@@ -72,9 +77,21 @@ mod imp {
         fn cs2fex_guest_trampoline(rip: u64) -> u64;
     }
 
+    /// The frequency of the counter `rdtsc` is made from, `CNTFRQ_EL0`.
+    fn counter_hz() -> u64 {
+        let hz: u64;
+        // SAFETY: reads a system register that EL0 may read; touches no
+        // memory and no flags.
+        unsafe {
+            core::arch::asm!("mrs {}, cntfrq_el0", out(reg) hz, options(nomem, nostack, preserves_flags));
+        }
+        hz
+    }
+
     pub fn init(syscall: SyscallHandler, host: HostcallHandler) -> bool {
+        let (numer, denom) = super::tsc_ratio(counter_hz());
         // SAFETY: called once, before any guest code runs.
-        unsafe { cs2fex_init(syscall, host) == 0 }
+        unsafe { cs2fex_init(syscall, host, numer, denom) == 0 }
     }
     pub fn syscall_stub() -> u64 {
         // SAFETY: reads a value set by init.
@@ -159,6 +176,32 @@ mod imp {
     }
 }
 
+/// What the guest's `rdtsc` is made of: the host's counter, of `counter_hz`
+/// ticks a second, times the first number and divided by the second gives
+/// nanoseconds, which is the 1,000 MHz time-stamp counter the guest is told it
+/// has (`cs2metal-linux`'s `/proc/cpuinfo`).
+///
+/// The ratio is in lowest terms because the translated code multiplies in 64
+/// bits. Apple's counter runs at 24 MHz: with 1,000,000,000 over 24,000,000 the
+/// product passed 64 bits every 768.6 seconds of the Mac's uptime and the
+/// guest's counter went back by as much; with 125 over 3 it lasts 194 years. A
+/// frequency that does not fit the divisor, or zero, gives the
+/// counter as it is.
+pub fn tsc_ratio(counter_hz: u64) -> (u32, u32) {
+    const NANOS: u64 = 1_000_000_000;
+    let Ok(hz) = u32::try_from(counter_hz) else {
+        return (1, 1);
+    };
+    if hz == 0 {
+        return (1, 1);
+    }
+    let (mut a, mut b) = (NANOS, u64::from(hz));
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    ((NANOS / a) as u32, hz / a as u32)
+}
+
 /// Starts FEXCore with the system call and host call handlers. False when this
 /// build has no FEXCore or it could not start.
 pub fn init(syscall: SyscallHandler, host: HostcallHandler) -> bool {
@@ -231,4 +274,36 @@ pub fn guest_rip(pc: u64) -> u64 {
 /// V convention as host calls move them the other way. 0 when none is left.
 pub fn guest_trampoline(rip: u64) -> u64 {
     imp::guest_trampoline(rip)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_counter_ratio_is_in_lowest_terms() {
+        assert_eq!(tsc_ratio(24_000_000), (125, 3));
+        assert_eq!(tsc_ratio(1_000_000_000), (1, 1));
+        assert_eq!(tsc_ratio(19_200_000), (625, 12));
+        assert_eq!(tsc_ratio(3_000_000_000), (1, 3));
+    }
+
+    #[test]
+    fn a_frequency_that_cannot_be_used_leaves_the_counter_as_it_is() {
+        assert_eq!(tsc_ratio(0), (1, 1));
+        assert_eq!(tsc_ratio(u64::from(u32::MAX) + 1), (1, 1));
+    }
+
+    #[test]
+    fn the_ratio_gives_nanoseconds_long_after_the_old_one_wrapped() {
+        // 24 MHz for a year: the product with 1,000,000,000 passed 64 bits
+        // after 768.6 seconds.
+        let (numer, denom) = tsc_ratio(24_000_000);
+        let ticks: u64 = 24_000_000 * 365 * 24 * 3600;
+        assert!(ticks.checked_mul(1_000_000_000).is_none());
+        let nanos = ticks.checked_mul(u64::from(numer)).expect("no overflow") / u64::from(denom);
+        assert_eq!(nanos, 365 * 24 * 3600 * 1_000_000_000);
+        let years = u64::MAX / u64::from(numer) / 24_000_000 / (365 * 24 * 3600);
+        assert_eq!(years, 194);
+    }
 }
