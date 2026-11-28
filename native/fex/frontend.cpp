@@ -465,6 +465,20 @@ void on_where(int, siginfo_t *, void *ucv) {
                  (unsigned long long)pc, (unsigned long long)S.rip);
     }
     write(2, line, strlen(line));
+    // Whose handlers the faults reach now: a native library may have put its
+    // own over the frontend's.
+    for (int sig : {SIGSEGV, SIGBUS}) {
+        struct sigaction now {};
+        sigaction(sig, nullptr, &now);
+        Dl_info di {};
+        const void *h = (const void *)now.sa_sigaction;
+        const bool named = h && dladdr(h, &di) && di.dli_fname;
+        const char *base = named ? strrchr(di.dli_fname, '/') : nullptr;
+        snprintf(line, sizeof line, "cs2metal: signal %d goes to %p (%s`%s)%s\n", sig, h,
+                 named ? (base ? base + 1 : di.dli_fname) : "?", named && di.dli_sname ? di.dli_sname : "?",
+                 h == (const void *)on_sigbus ? ", the frontend's" : "");
+        write(2, line, strlen(line));
+    }
 }
 
 // ---- The guest profile ----
