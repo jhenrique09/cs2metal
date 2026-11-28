@@ -82,6 +82,22 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Write the guest's shim libraries for the game's SDL, the Vulkan loader, and
+    /// the Steam client library, from the functions the game's SDL and the macOS
+    /// Steam client library export. No compiler is needed; run it again after an
+    /// update of the game or of Steam.
+    Shims {
+        /// The installation (the directory that holds `game/`).
+        #[arg(long)]
+        game_dir: PathBuf,
+        /// The macOS Steam client library; by default the one the Steam bridge
+        /// loads (`CS2METAL_STEAMCLIENT`, else Steam for macOS's own).
+        #[arg(long)]
+        steamclient: Option<PathBuf>,
+        /// Where the shims go, made if missing.
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Run a Linux program under the rebuilt glibc of tools/guest-glibc.sh, with its
     /// system calls answered by the host. Only in an x86-64 build of cs2metal.
     Exec {
@@ -292,6 +308,11 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             overlay_dir,
             args,
         ),
+        Command::Shims {
+            game_dir,
+            steamclient,
+            out,
+        } => shims(&game_dir, steamclient, &out),
         Command::Exec {
             glibc,
             library_path,
@@ -444,6 +465,43 @@ fn run_game(
         Ok(never) => match never {},
         Err(e) => Err(e.to_string()),
     }
+}
+
+/// `cs2metal shims`: the three shims, each written beside its place and renamed
+/// over it, so that a running game keeps the one it loaded.
+fn shims(game_dir: &Path, steamclient: Option<PathBuf>, out: &Path) -> Result<ExitCode, String> {
+    use cs2metal_shimgen::Kind;
+    let read = |p: &Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+    let sdl = game_dir.join("game/bin/linuxsteamrt64/libSDL3.so.0");
+    let sdl_names =
+        cs2metal_shimgen::sdl_names(&read(&sdl)?).map_err(|e| format!("{}: {e}", sdl.display()))?;
+    let client =
+        steamclient.unwrap_or_else(|| PathBuf::from(cs2metal_linux::steam_client_library()));
+    let steam_names = cs2metal_shimgen::steam_names(&read(&client)?)
+        .map_err(|e| format!("{}: {e}", client.display()))?;
+    let vulkan_names: Vec<String> = cs2metal_shimgen::VULKAN_NAMES
+        .iter()
+        .map(|n| (*n).to_owned())
+        .collect();
+    fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    for (kind, names) in [
+        (Kind::Steam, &steam_names),
+        (Kind::Sdl, &sdl_names),
+        (Kind::Vulkan, &vulkan_names),
+    ] {
+        let bytes =
+            cs2metal_shimgen::write(kind, names).map_err(|e| format!("{}: {e}", kind.soname()))?;
+        let path = out.join(kind.soname());
+        let new = out.join(format!("{}.new", kind.soname()));
+        fs::write(&new, bytes).map_err(|e| format!("{}: {e}", new.display()))?;
+        fs::rename(&new, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+        eprintln!(
+            "cs2metal: {} with {} functions",
+            path.display(),
+            names.len()
+        );
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn gigabytes(bytes: u64) -> f64 {

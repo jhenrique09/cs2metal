@@ -87,7 +87,9 @@ pub(crate) fn pid_file(path: &CStr) -> Option<CString> {
     CString::new(host.to_string_lossy().as_bytes()).ok()
 }
 
-fn client_library() -> String {
+/// The macOS Steam client library the bridge loads: `CS2METAL_STEAMCLIENT`, else
+/// the one Steam for macOS installs in the owner's Library.
+pub fn client_library() -> String {
     std::env::var("CS2METAL_STEAMCLIENT").unwrap_or_else(|_| {
         let home = std::env::var("HOME").unwrap_or_default();
         format!(

@@ -158,21 +158,21 @@ fn fixed_name(field: &[u8]) -> &[u8] {
     &field[..end]
 }
 
-#[cfg(test)]
-pub(crate) mod testing {
-    //! Thin and universal Mach-O files built in memory.
+#[cfg(any(test, feature = "test-support"))]
+pub mod testing {
+    //! Thin and universal Mach-O files built in memory, for tests.
 
     use super::*;
 
-    pub(crate) const X86_64: u32 = CPU_TYPE_X86_64;
-    pub(crate) const ARM64: u32 = CPU_TYPE_ARM64;
+    pub const X86_64: u32 = CPU_TYPE_X86_64;
+    pub const ARM64: u32 = CPU_TYPE_ARM64;
     /// `n_type` of an external symbol defined in a section.
-    pub(crate) const EXTERNAL: u8 = N_SECT | N_EXT;
+    pub const EXTERNAL: u8 = N_SECT | N_EXT;
 
     /// A thin 64-bit library with a `__TEXT,__text` section (number 1) and a
     /// `__DATA,__data` section (number 2), and these symbols: (name, n_type,
     /// n_sect).
-    pub(crate) fn thin(cpu: u32, symbols: &[(&str, u8, u8)]) -> Vec<u8> {
+    pub fn thin(cpu: u32, symbols: &[(&str, u8, u8)]) -> Vec<u8> {
         let segment_size = 72 + SECTION_SIZE * 2;
         let symtab_size = 24;
         let commands_end = 32 + segment_size + symtab_size;
@@ -228,7 +228,7 @@ pub(crate) mod testing {
     }
 
     /// A universal file of these slices: (cpu type, image).
-    pub(crate) fn fat(slices: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    pub fn fat(slices: &[(u32, Vec<u8>)]) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(&FAT_MAGIC.to_be_bytes());
         out.extend_from_slice(&(slices.len() as u32).to_be_bytes());

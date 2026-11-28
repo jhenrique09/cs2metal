@@ -16,6 +16,10 @@
 mod macho;
 mod write;
 
+/// Mach-O libraries built in memory, for the tests of other crates.
+#[cfg(any(test, feature = "test-support"))]
+pub use macho::testing;
+
 use std::fmt;
 
 /// Which shim.

@@ -43,6 +43,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 pub use paths::Overlay;
+pub use steam::client_library as steam_client_library;
 
 use cs2metal_loader::{FsRewrite, HostBlock, Image, attach, enter_process, set_syscall_handler};
 
