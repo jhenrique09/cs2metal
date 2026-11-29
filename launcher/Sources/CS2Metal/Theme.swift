@@ -11,7 +11,7 @@ enum Theme {
     /// The main window's size on each screen: the launcher needs less room
     /// than the setup's pages.
     static func window(for screen: AppModel.Screen) -> CGSize {
-        screen == .home ? CGSize(width: 720, height: 430) : CGSize(width: 760, height: 540)
+        screen == .home ? CGSize(width: 720, height: 450) : CGSize(width: 760, height: 560)
     }
 }
 

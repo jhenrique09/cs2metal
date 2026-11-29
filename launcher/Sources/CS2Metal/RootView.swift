@@ -6,13 +6,20 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var model = model
-        Group {
-            switch model.screen {
-            case .placement: PlacementView()
-            case .setup: SetupView()
-            case .home: HomeView()
+        VStack(spacing: 0) {
+            TopBar()
+            Group {
+                switch model.screen {
+                case .placement: PlacementView()
+                case .setup: SetupView()
+                case .home: HomeView()
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // The window has no title bar: the strip at the top sits beside the
+        // window's buttons.
+        .ignoresSafeArea(edges: .top)
         .frame(width: Theme.window(for: model.screen).width, height: Theme.window(for: model.screen).height)
         .background(.background)
         .overlay(alignment: .top) {
@@ -25,26 +32,37 @@ struct RootView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: model.screen)
         .animation(.easeInOut(duration: 0.25), value: model.notice)
-        .toolbar {
-            if model.screen == .setup {
-                ToolbarItem(placement: .primaryAction) { LanguageMenu() }
-            }
-            if model.screen == .home {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        model.showSettings = true
-                    } label: {
-                        Label(L("settings.title"), systemImage: "gearshape")
-                    }
-                    .help(L("settings.title"))
-                }
-            }
-        }
         .sheet(isPresented: $model.showSettings) { SettingsView().environment(model) }
         .sheet(isPresented: $model.showOnlineRisk) { OnlineRiskView().environment(model) }
         .onAppear { model.start() }
         // Rebuilt in the chosen language when it changes.
         .id(model.prefs.language)
+    }
+}
+
+/// The strip beside the window's buttons: the language during the setup, the
+/// settings on the home screen.
+struct TopBar: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack {
+            Spacer()
+            if model.screen == .setup { LanguageMenu() }
+            if model.screen == .home {
+                Button {
+                    model.showSettings = true
+                } label: {
+                    Image(systemName: "gearshape").font(.system(size: 14))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(L("settings.title"))
+            }
+        }
+        .padding(.leading, 80)
+        .padding(.trailing, 16)
+        .frame(height: 38)
     }
 }
 
@@ -62,6 +80,7 @@ struct LanguageMenu: View {
             Label(Localizer.shared.language == .portuguese ? "Português" : "English", systemImage: "globe")
                 .labelStyle(.titleAndIcon)
         }
+        .menuStyle(.borderlessButton)
         .fixedSize()
     }
 }

@@ -64,7 +64,7 @@ struct RequirementsStep: View {
         let r = model.requirements
         VStack(spacing: 0) {
             PageHeader(eyebrow: stepLabel(.requirements), title: L("requirements.title"), subtitle: L("requirements.subtitle"))
-                .padding(.horizontal, 28).padding(.top, 22)
+                .padding(.horizontal, 28).padding(.top, 4)
             Form {
                 Section {
                     row(status: r.appleSilicon && r.system ? .done : .failed, title: L("requirements.mac"),
@@ -144,7 +144,7 @@ struct InstallStepView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(eyebrow: stepLabel(.install), title: L("install.title"), subtitle: L("install.subtitle"))
-                .padding(.horizontal, 28).padding(.top, 22)
+                .padding(.horizontal, 28).padding(.top, 4)
             Form {
                 Section {
                     ForEach(InstallStepID.allCases) { id in
@@ -269,7 +269,7 @@ struct ReadyStep: View {
                 PageHeader(eyebrow: stepLabel(.ready), title: L("ready.title"),
                            subtitle: L("ready.body", model.installation.build ?? "?"))
             }
-            .padding(.horizontal, 28).padding(.top, 22)
+            .padding(.horizontal, 28).padding(.top, 4)
             Form {
                 Section {
                     Toggle(isOn: model.shortcutAdded ? .constant(true) : $model.addToSteamAtFinish) {

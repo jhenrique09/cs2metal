@@ -11,7 +11,7 @@ struct CS2MetalApp: App {
             RootView()
                 .environment(delegate.model)
         }
-        .windowToolbarStyle(.unified(showsTitle: true))
+        .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
         .commands {
             CommandGroup(replacing: .appSettings) {
