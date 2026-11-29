@@ -77,7 +77,7 @@
 "ready.title" = "Pronto para jogar";
 "ready.body" = "O Counter-Strike 2 (build %@) está instalado. O primeiro início mostra uma tela preta por alguns minutos enquanto os shaders do jogo são compilados para Metal, só uma vez.";
 "ready.steam" = "Adicionar à minha biblioteca da Steam";
-"ready.steam.detail" = "Mostra o jogo na Steam, para iniciá-lo de lá também. A Steam fecha e abre de novo para isso.";
+"ready.steam.detail" = "O “Counter-Strike 2” na Steam abre o CS2 Metal e inicia o jogo; abrir o CS2 Metal direto só mostra o app. A Steam fecha e abre de novo para isso.";
 "ready.steam.done" = "Já está na sua biblioteca da Steam.";
 "ready.play" = "Jogar agora";
 "ready.later" = "Depois";
@@ -85,7 +85,6 @@
 "home.build" = "Build %@";
 "home.offline" = "Offline";
 "home.play" = "Jogar";
-"home.playIn" = "Iniciando em %ld…";
 "home.offlineNote" = "Offline: só bots e servidores da comunidade sem o Valve Anti-Cheat.";
 "home.status.launcher" = "Launcher (CS2 Metal)";
 "home.status.steamMissing" = "Não instalada";
@@ -96,7 +95,7 @@
 "home.status.version" = "Versão %@";
 "home.library" = "Biblioteca da Steam";
 "home.library.added" = "O jogo está na sua biblioteca da Steam.";
-"home.library.detail" = "Inicie o jogo pela Steam também.";
+"home.library.detail" = "O “Counter-Strike 2” na Steam inicia o jogo.";
 "home.library.add" = "Criar atalho";
 "home.logs" = "Logs";
 "home.dataFolder" = "Pasta do jogo";
@@ -146,8 +145,6 @@
 "settings.section.files" = "Arquivos";
 "settings.section.about" = "Sobre";
 "settings.language" = "Idioma";
-"settings.autoStart" = "Iniciar o jogo quando o CS2 Metal abrir";
-"settings.autoStart.detail" = "Procura atualizações e depois inicia. Uma contagem regressiva permite interromper.";
 "settings.autoUpdate" = "Instalar atualizações do CS2 Metal automaticamente";
 "settings.autoUpdate.detail" = "Antes de cada início, a partir das releases do projeto no GitHub.";
 "settings.checkNow" = "Verificar agora";

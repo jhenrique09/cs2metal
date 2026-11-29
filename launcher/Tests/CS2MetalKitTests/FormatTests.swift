@@ -82,6 +82,24 @@ struct BinaryVDFTests {
         #expect(list.map(\.key) == ["0", "1"])
     }
 
+    @Test func anEntryForTheBundleBecomesTheProgramWithPlay() throws {
+        let program = "/Applications/CS2 Metal.app/Contents/MacOS/CS2Metal"
+        var entries: [BinaryVDF.Entry] = []
+        #expect(SteamShortcuts.add(to: &entries, name: "Counter-Strike 2", exe: "/Applications/CS2 Metal.app", icon: "/i.icns"))
+        #expect(SteamShortcuts.add(to: &entries, name: "Counter-Strike 2", exe: program, icon: "/i.icns",
+                                   launchOptions: "--play", replacing: ["/Applications/CS2 Metal.app"]))
+        guard case let .map(list) = entries[0].value, list.count == 1, case let .map(fields) = list[0].value else {
+            Issue.record("expected one entry"); return
+        }
+        func value(_ key: String) -> BinaryVDF? { fields.first { $0.key == key }?.value }
+        #expect(value("Exe") == .string("\"\(program)\""))
+        #expect(value("StartDir") == .string("\"/Applications/CS2 Metal.app/Contents/MacOS/\""))
+        #expect(value("LaunchOptions") == .string("--play"))
+        #expect(value("appid") == .int(SteamShortcuts.shortcutID(name: "Counter-Strike 2", exe: "\"\(program)\"")))
+        #expect(!SteamShortcuts.add(to: &entries, name: "Counter-Strike 2", exe: program, icon: "/i.icns",
+                                    launchOptions: "--play", replacing: ["/Applications/CS2 Metal.app"]))
+    }
+
     @Test func truncatedOrUnknownDataIsAnError() {
         let good = BinaryVDF.serialize([.init("shortcuts", .map([.init("a", .int(7))]))])
         for cut in 0..<good.count {

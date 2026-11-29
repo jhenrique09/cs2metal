@@ -45,6 +45,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             FileHandle.standardError.write(Data("CS2Metal: unknown option \(unknown)\n".utf8))
             exit(64)
         }
+        // Started by the Steam shortcut while the app is already open (Steam
+        // runs the program itself, not through LaunchServices): the open one
+        // plays, and this one ends.
+        if args.contains("--play"), let bundleID = Bundle.main.bundleIdentifier,
+           let other = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+               .first(where: { $0.processIdentifier != getpid() }) {
+            DistributedNotificationCenter.default().postNotificationName(AppModel.playRequest, object: nil,
+                                                                         userInfo: nil, deliverImmediately: true)
+            other.activate()
+            exit(0)
+        }
         if let at = args.firstIndex(of: "--snapshot"), at + 1 < args.count {
             MainActor.assumeIsolated {
                 Snapshots.render(to: URL(fileURLWithPath: args[at + 1], isDirectory: true))
@@ -164,7 +175,7 @@ enum HeadlessAction {
                     model.isSnapshot = true
                     await model.addToSteam()
                     print("notice: \(model.notice?.title ?? "none") \(model.notice?.message ?? "")")
-                    print("listed: \(SteamShortcuts.isListed(userdata: SteamPaths().userdata, exe: Bundle.main.bundleURL.path))")
+                    print("listed: \(SteamShortcuts.isListed(userdata: SteamPaths().userdata, exe: AppModel.shortcutProgram))")
                     status = model.shortcutAdded ? 0 : 1
                 case "update":
                     guard let repository = AppVersion.repository else { print("no repository"); break }

@@ -78,7 +78,7 @@
 "ready.title" = "Ready to play";
 "ready.body" = "Counter-Strike 2 (build %@) is installed. The first start shows a black screen for a few minutes while the game's shaders are compiled for Metal, only once.";
 "ready.steam" = "Add to my Steam library";
-"ready.steam.detail" = "Shows the game in Steam, so it starts from there too. Steam closes and opens again for this.";
+"ready.steam.detail" = "“Counter-Strike 2” in Steam opens CS2 Metal and starts the game; opening CS2 Metal itself only shows it. Steam closes and opens again for this.";
 "ready.steam.done" = "Already in your Steam library.";
 "ready.play" = "Play now";
 "ready.later" = "Later";
@@ -86,7 +86,6 @@
 "home.build" = "Build %@";
 "home.offline" = "Offline";
 "home.play" = "Play";
-"home.playIn" = "Starting in %ld…";
 "home.offlineNote" = "Offline: bots and community servers without Valve Anti-Cheat only.";
 "home.status.launcher" = "Launcher (CS2 Metal)";
 "home.status.steamMissing" = "Not installed";
@@ -97,7 +96,7 @@
 "home.status.version" = "Version %@";
 "home.library" = "Steam library";
 "home.library.added" = "The game is in your Steam library.";
-"home.library.detail" = "Start the game from Steam too.";
+"home.library.detail" = "“Counter-Strike 2” in Steam starts the game.";
 "home.library.add" = "Create shortcut";
 "home.logs" = "Logs";
 "home.dataFolder" = "Game folder";
@@ -147,8 +146,6 @@
 "settings.section.files" = "Files";
 "settings.section.about" = "About";
 "settings.language" = "Language";
-"settings.autoStart" = "Start the game when CS2 Metal opens";
-"settings.autoStart.detail" = "Checks for updates, then starts. A countdown lets you stop it.";
 "settings.autoUpdate" = "Install CS2 Metal updates automatically";
 "settings.autoUpdate.detail" = "Before each start, from the project's releases on GitHub.";
 "settings.checkNow" = "Check now";

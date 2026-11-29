@@ -107,7 +107,6 @@ enum Snapshots {
                 ready(m)
                 if let release = sampleRelease() { m.appUpdate = .available(release) }
             }),
-            ("home-countdown", { m in ready(m); m.countdown = 2; m.appUpdate = .upToDate }),
             ("home-updating", { m in
                 ready(m)
                 m.activity = Activity(title: L("activity.updatingGame"),

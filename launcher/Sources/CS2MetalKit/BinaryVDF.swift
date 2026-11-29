@@ -107,11 +107,15 @@ public enum SteamShortcuts {
         Int32(bitPattern: CRC32.checksum(Array((exe + name).utf8)) | 0x8000_0000)
     }
 
-    /// Adds the program, or brings the entry that already names it up to date.
+    /// Adds the program, or brings the entry that already names it, or one of
+    /// the programs in `replacing`, up to date: an entry for an earlier way of
+    /// starting the same program becomes this one rather than a second.
     /// True if anything changed.
     public static func add(to entries: inout [BinaryVDF.Entry], name: String, exe: String, icon: String,
-                           launchOptions: String = "") -> Bool {
+                           launchOptions: String = "", replacing: [String] = []) -> Bool {
         let quoted = "\"\(exe)\""
+        let matches = Set([quoted] + replacing.map { "\"\($0)\"" })
+        let directory = (exe as NSString).deletingLastPathComponent
         let topIndex: Int
         if let i = entries.firstIndex(where: { $0.key.lowercased() == "shortcuts" }) {
             topIndex = i
@@ -123,10 +127,17 @@ public enum SteamShortcuts {
         defer { entries[topIndex].value = .map(shortcuts) }
 
         for (i, entry) in shortcuts.enumerated() {
-            guard case var .map(fields) = entry.value,
-                  field(fields, "Exe") == .string(quoted) else { continue }
+            guard case var .map(fields) = entry.value, case let .string(current)? = field(fields, "Exe"),
+                  matches.contains(current) else { continue }
             var changed = false
-            for (key, value) in [("AppName", name), ("icon", icon), ("LaunchOptions", launchOptions)] {
+            var updates = [("AppName", name), ("icon", icon), ("LaunchOptions", launchOptions)]
+            if current != quoted {
+                updates += [("Exe", quoted), ("StartDir", "\"\(directory)/\"")]
+                if let at = fields.firstIndex(where: { $0.key.lowercased() == "appid" }) {
+                    fields[at].value = .int(shortcutID(name: name, exe: quoted))
+                }
+            }
+            for (key, value) in updates {
                 if let at = fields.firstIndex(where: { $0.key.lowercased() == key.lowercased() }) {
                     if fields[at].value != .string(value) {
                         fields[at].value = .string(value)
@@ -142,7 +153,6 @@ public enum SteamShortcuts {
         }
         var index = 0
         while shortcuts.contains(where: { $0.key == String(index) }) { index += 1 }
-        let directory = (exe as NSString).deletingLastPathComponent
         shortcuts.append(.init(String(index), .map([
             .init("appid", .int(shortcutID(name: name, exe: quoted))),
             .init("AppName", .string(name)),
@@ -183,7 +193,7 @@ public enum SteamShortcuts {
     /// The file is copied once, to `shortcuts.vdf.before-cs2metal`, and written
     /// beside its place and renamed. Returns the accounts whose list changed.
     public static func addToAccounts(userdata: URL, name: String, exe: String, icon: String,
-                                     launchOptions: String = "") throws -> [String] {
+                                     launchOptions: String = "", replacing: [String] = []) throws -> [String] {
         var changed: [String] = []
         let fm = FileManager.default
         for account in accountDirectories(userdata) {
@@ -195,7 +205,8 @@ public enum SteamShortcuts {
             if fm.fileExists(atPath: file.path) {
                 entries = try BinaryVDF.parse(try Data(contentsOf: file))
             }
-            guard add(to: &entries, name: name, exe: exe, icon: icon, launchOptions: launchOptions) else { continue }
+            guard add(to: &entries, name: name, exe: exe, icon: icon, launchOptions: launchOptions,
+                      replacing: replacing) else { continue }
             if fm.fileExists(atPath: file.path) {
                 let backup = config.appendingPathComponent("shortcuts.vdf.before-cs2metal")
                 if !fm.fileExists(atPath: backup.path) { try fm.copyItem(at: file, to: backup) }

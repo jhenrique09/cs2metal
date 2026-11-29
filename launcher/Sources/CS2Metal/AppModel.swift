@@ -102,7 +102,6 @@ final class AppModel {
     var session: Session?
     var notice: Notice?
     var appUpdate: AppUpdateState = .idle
-    var countdown: Int?
     var showSettings = false
     var showOnlineRisk = false
     var steamInstall: Double?? = nil
@@ -115,7 +114,6 @@ final class AppModel {
     private var started = false
     private var playTask: Task<Void, Never>?
     private var installTask: Task<Void, Never>?
-    private var countdownTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     private var skipSteamWait = false
     private var meter = RateMeter()
@@ -145,6 +143,7 @@ final class AppModel {
     func start() {
         guard !started, !isSnapshot else { return }
         started = true
+        listenForPlayRequests()
         if SystemCheck.placement() != .installed, !arguments.contains("--anywhere") {
             screen = .placement
             return
@@ -155,9 +154,10 @@ final class AppModel {
         }
         if installation.isReady {
             screen = .home
-            if arguments.contains("--play") || (prefs.autoStart && !arguments.contains("--no-play")) {
-                beginCountdown()
-            }
+            // Only Steam's "Counter-Strike 2" starts the game by itself: its
+            // shortcut runs the app with --play (shortcutProgram). Opened any
+            // other way, the app waits for Play.
+            if startedToPlay { play() }
         } else {
             screen = .setup
             setupStep = installation.game || installation.steamcmd ? .requirements : .welcome
@@ -329,7 +329,7 @@ final class AppModel {
             }
             set(.prepare, .done)
             refreshInstallation()
-            shortcutAdded = SteamShortcuts.isListed(userdata: steamPaths.userdata, exe: Bundle.main.bundleURL.path)
+            shortcutAdded = SteamShortcuts.isListed(userdata: steamPaths.userdata, exe: AppModel.shortcutProgram)
             goTo(.ready)
         } catch is CancellationError {
             if let step = currentStep { steps[step]?.state = .paused }
@@ -416,8 +416,12 @@ final class AppModel {
         activity = Activity(title: L("shortcut.adding"))
         do {
             let icon = await makeShortcutIcon()
+            // Earlier versions named the app's bundle, which starts it without
+            // --play: that entry becomes this one.
             let changed = try SteamShortcuts.addToAccounts(userdata: steamPaths.userdata, name: "Counter-Strike 2",
-                                                            exe: Bundle.main.bundleURL.path, icon: icon?.path ?? "")
+                                                            exe: AppModel.shortcutProgram, icon: icon?.path ?? "",
+                                                            launchOptions: AppModel.shortcutOptions,
+                                                            replacing: [Bundle.main.bundleURL.path])
             shortcutAdded = true
             notice = Notice(kind: .success, title: L("shortcut.added"),
                             message: changed.isEmpty ? L("shortcut.alreadyThere") : L("shortcut.addedDetail"))
@@ -462,27 +466,28 @@ final class AppModel {
 
     // MARK: - Playing
 
-    func beginCountdown() {
-        countdownTask?.cancel()
-        countdown = 3
-        countdownTask = Task {
-            while let left = countdown, left > 0 {
-                try? await Task.sleep(for: .seconds(1))
-                if Task.isCancelled { return }
-                countdown = left - 1
+    /// Started by the Steam shortcut, or again after an update asked from one.
+    var startedToPlay: Bool { arguments.contains("--play") }
+
+    /// What the Steam shortcut runs: the app's program itself, with --play, so
+    /// that the argument reaches the app however Steam opens programs.
+    static var shortcutProgram: String { Bundle.main.executableURL?.path ?? Bundle.main.bundleURL.path }
+    static let shortcutOptions = "--play"
+
+    /// Steam runs the program directly, so with the app already open it would
+    /// start a second copy; that copy asks this one to play and quits.
+    static let playRequest = Notification.Name("local.cs2metal.launcher.play")
+
+    func listenForPlayRequests() {
+        DistributedNotificationCenter.default().addObserver(forName: AppModel.playRequest, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                NSApp.activate(ignoringOtherApps: true)
+                if self.screen == .home { self.play() }
             }
-            countdown = nil
-            if !Task.isCancelled { play() }
         }
     }
 
-    func cancelCountdown() {
-        countdownTask?.cancel()
-        countdown = nil
-    }
-
     func play() {
-        cancelCountdown()
         guard !isBusy else { return }
         if playsOnline, !prefs.acceptedOnlineRisk {
             showOnlineRisk = true
@@ -620,6 +625,12 @@ final class AppModel {
         NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)
         NSApp.windows.first { $0.isVisible || $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
+        // Started from Steam, the app ends with the game, so that Steam sees
+        // the game stop; a game that stopped early is reported first.
+        if startedToPlay, seconds >= 45 {
+            NSApp.terminate(nil)
+            return
+        }
         if seconds < 45 {
             notice = Notice(kind: .error, title: L("session.stoppedEarly"),
                             message: L("session.stoppedEarly.detail", ByteFormat.duration(seconds)), log: session.plan.log)

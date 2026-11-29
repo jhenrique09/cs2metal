@@ -26,7 +26,6 @@ struct HomeView: View {
                 .padding(.bottom, 14)
         }
         .animation(.easeInOut(duration: 0.2), value: model.activity)
-        .animation(.easeInOut(duration: 0.2), value: model.countdown)
     }
 }
 
@@ -42,15 +41,10 @@ private struct Header: View {
                 Text(subtitle).foregroundStyle(.secondary)
             }
             Spacer(minLength: 12)
-            if model.countdown != nil {
-                Button(L("common.cancel")) { model.cancelCountdown() }
-                    .controlSize(.large)
-            }
             Button {
                 model.play()
             } label: {
-                Text(model.countdown.map { L("home.playIn", $0) } ?? L("home.play"))
-                    .monospacedDigit()
+                Text(L("home.play"))
                     .frame(minWidth: 110)
             }
             .buttonStyle(.borderedProminent)
@@ -153,7 +147,7 @@ private struct StatusSection: View {
         }
         .onAppear {
             guard !model.isSnapshot else { return }
-            model.shortcutAdded = SteamShortcuts.isListed(userdata: model.steamPaths.userdata, exe: Bundle.main.bundleURL.path)
+            model.shortcutAdded = SteamShortcuts.isListed(userdata: model.steamPaths.userdata, exe: AppModel.shortcutProgram)
         }
     }
 

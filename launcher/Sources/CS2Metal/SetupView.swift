@@ -262,7 +262,6 @@ struct ReadyStep: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var prefs = model.prefs
         @Bindable var model = model
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 16) {
@@ -278,10 +277,6 @@ struct ReadyStep: View {
                         Text(model.shortcutAdded ? L("ready.steam.done") : L("ready.steam.detail"))
                     }
                     .disabled(model.shortcutAdded)
-                    Toggle(isOn: $prefs.autoStart) {
-                        Text(L("settings.autoStart"))
-                        Text(L("settings.autoStart.detail"))
-                    }
                 }
             }
             .formStyle(.grouped)

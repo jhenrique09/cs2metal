@@ -13,10 +13,6 @@ struct SettingsView: View {
                     Picker(L("settings.language"), selection: Binding(get: { model.prefs.language }, set: { model.setLanguage($0) })) {
                         ForEach(AppLanguage.allCases, id: \.self) { Text($0.nativeName).tag($0) }
                     }
-                    Toggle(isOn: $prefs.autoStart) {
-                        Text(L("settings.autoStart"))
-                        Text(L("settings.autoStart.detail"))
-                    }
                     Toggle(isOn: $prefs.autoUpdateApp) {
                         Text(L("settings.autoUpdate"))
                         Text(L("settings.autoUpdate.detail"))

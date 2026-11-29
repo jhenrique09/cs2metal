@@ -8,8 +8,6 @@ final class Preferences {
     private let defaults: UserDefaults
 
     var language: AppLanguage { didSet { defaults.set(language.rawValue, forKey: "language") } }
-    /// Start the game as soon as the app opens, after the update checks.
-    var autoStart: Bool { didSet { defaults.set(autoStart, forKey: "autoStart") } }
     var online: Bool { didSet { defaults.set(online, forKey: "online") } }
     /// The person read what online play risks and chose it.
     var acceptedOnlineRisk: Bool { didSet { defaults.set(acceptedOnlineRisk, forKey: "acceptedOnlineRisk") } }
@@ -23,10 +21,9 @@ final class Preferences {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         defaults.register(defaults: [
-            "autoStart": true, "online": true, "overlay": true, "autoUpdateApp": true,
+            "online": true, "overlay": true, "autoUpdateApp": true,
         ])
         language = AppLanguage(rawValue: defaults.string(forKey: "language") ?? "") ?? .system
-        autoStart = defaults.bool(forKey: "autoStart")
         online = defaults.bool(forKey: "online")
         acceptedOnlineRisk = defaults.bool(forKey: "acceptedOnlineRisk")
         launchOptions = defaults.string(forKey: "launchOptions") ?? ""
