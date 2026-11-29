@@ -10,7 +10,7 @@ struct HomeView: View {
         VStack(spacing: 0) {
             Header()
                 .padding(.horizontal, 28)
-                .padding(.top, 22)
+                .padding(.top, 4)
                 .padding(.bottom, 6)
             Form {
                 if model.session != nil || model.activity != nil {
@@ -157,10 +157,10 @@ private struct StatusSection: View {
     }
 
     private var steamText: String {
-        switch model.steam.status {
+        switch model.steamStatus {
         case .notInstalled, .notSetUp: return L("home.status.steamMissing")
         case .noAccount: return L("home.status.steamSignIn")
-        case .ready: return model.steam.isRunning ? L("home.status.steamRunning") : L("home.status.steamOpens")
+        case .ready: return model.steamRunning ? L("home.status.steamRunning") : L("home.status.steamOpens")
         }
     }
 

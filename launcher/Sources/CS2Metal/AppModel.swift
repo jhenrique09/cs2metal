@@ -106,6 +106,9 @@ final class AppModel {
     var showOnlineRisk = false
     var steamInstall: Double?? = nil
     var shortcutBusy = false
+    /// How Steam stands, kept current while the app runs (watchSteam).
+    var steamStatus: SteamClient.Status = .notInstalled
+    var steamRunning = false
     var shortcutAdded = false
     var addToSteamAtFinish = true
     /// Built for the snapshots of tools/package-app.sh: nothing starts by itself.
@@ -144,6 +147,7 @@ final class AppModel {
         guard !started, !isSnapshot else { return }
         started = true
         listenForPlayRequests()
+        watchSteam()
         if SystemCheck.placement() != .installed, !arguments.contains("--anywhere") {
             screen = .placement
             return
@@ -422,28 +426,15 @@ final class AppModel {
         activity = nil
     }
 
-    /// The game's own icon, converted on this Mac: nothing of Valve's ships
-    /// with the app.
+    /// The shortcut's icon: the game's icon the app carries, copied beside the
+    /// app's other files as a PNG, which Steam shows (it shows no .icns).
     private func makeShortcutIcon() async -> URL? {
-        let source = layout.gameIconBitmap
-        guard FileManager.default.fileExists(atPath: source.path) else { return nil }
-        let out = layout.launcherFiles.appendingPathComponent("Counter-Strike 2.icns")
-        let set = FileManager.default.temporaryDirectory.appendingPathComponent("cs2metal-\(UUID().uuidString).iconset")
-        defer { try? FileManager.default.removeItem(at: set) }
+        let out = layout.launcherFiles.appendingPathComponent("counter-strike-2.png")
+        let source = bundle.resources.appendingPathComponent("game-icon.png")
         do {
-            try FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: layout.launcherFiles, withIntermediateDirectories: true)
-            let sips = URL(fileURLWithPath: "/usr/bin/sips")
-            for size in [16, 32, 64, 128, 256, 512] {
-                let png = set.appendingPathComponent("icon_\(size)x\(size).png").path
-                try await ProcessRunner.check(sips, ["-s", "format", "png", "-z", "\(size)", "\(size)", source.path, "--out", png])
-            }
-            for size in [16, 128, 256] {
-                try FileManager.default.copyItem(at: set.appendingPathComponent("icon_\(size * 2)x\(size * 2).png"),
-                                                 to: set.appendingPathComponent("icon_\(size)x\(size)@2x.png"))
-            }
-            try? FileManager.default.removeItem(at: set.appendingPathComponent("icon_64x64.png"))
-            try await ProcessRunner.check(URL(fileURLWithPath: "/usr/bin/iconutil"), ["-c", "icns", set.path, "-o", out.path])
+            if FileManager.default.fileExists(atPath: out.path) { try FileManager.default.removeItem(at: out) }
+            try FileManager.default.copyItem(at: source, to: out)
             return out
         } catch {
             return nil
@@ -463,6 +454,37 @@ final class AppModel {
     /// Steam runs the program directly, so with the app already open it would
     /// start a second copy; that copy asks this one to play and quits.
     static let playRequest = Notification.Name("local.cs2metal.launcher.play")
+
+    /// Reads Steam's state when an application opens or quits, and every five
+    /// seconds besides (signing in changes no process), so that the home
+    /// screen says what Steam is doing now.
+    func watchSteam() {
+        refreshSteam()
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { self.refreshSteam() }
+            }
+        }
+        Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                refreshSteam()
+            }
+        }
+    }
+
+    func refreshSteam() {
+        let steam = self.steam
+        Task.detached(priority: .utility) {
+            let status = steam.status
+            let running = steam.isRunning
+            await MainActor.run {
+                if self.steamStatus != status { self.steamStatus = status }
+                if self.steamRunning != running { self.steamRunning = running }
+            }
+        }
+    }
 
     func listenForPlayRequests() {
         DistributedNotificationCenter.default().addObserver(forName: AppModel.playRequest, object: nil, queue: .main) { _ in
@@ -621,7 +643,9 @@ final class AppModel {
             notice = Notice(kind: .error, title: L("session.stoppedEarly"),
                             message: L("session.stoppedEarly.detail", ByteFormat.duration(seconds)), log: session.plan.log)
         } else {
-            notice = Notice(kind: .info, title: L("session.ended", ByteFormat.duration(seconds)), log: session.plan.log)
+            // A session that ended well needs no log; one that stopped early
+            // offers it, above.
+            notice = Notice(kind: .info, title: L("session.ended", ByteFormat.duration(seconds)))
         }
     }
 

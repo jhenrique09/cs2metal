@@ -68,6 +68,8 @@ enum Snapshots {
         m.installation.runtime = true
         m.installation.baseline = true
         m.installation.build = "26879581"
+        m.steamStatus = .ready
+        m.steamRunning = true
     }
 
     private static var samples: [(String, (AppModel) -> Void)] {
