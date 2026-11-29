@@ -18,7 +18,10 @@ public enum ProcessRunner {
 
     /// Runs `program` and calls `line` for each line it writes, on a background
     /// queue. A carriage return ends a line too, as progress reports use it.
-    /// Cancelling the task sends SIGTERM, then SIGKILL after `grace` seconds.
+    /// Cancelling the task sends SIGTERM, then SIGKILL after `grace` seconds,
+    /// and the call throws `CancellationError` rather than the status the
+    /// signal left (15 for SIGTERM), so that a stop asked for is not reported
+    /// as a failure.
     public static func run(_ program: URL, _ arguments: [String], environment: [String: String]? = nil,
                            directory: URL? = nil, grace: TimeInterval = 10, keep: Int = 64_000,
                            line: (@Sendable (String) -> Void)? = nil) async throws -> Result {
@@ -33,7 +36,7 @@ public enum ProcessRunner {
         process.standardError = pipe
         let collector = LineCollector(keep: keep, line: line)
 
-        return try await withTaskCancellationHandler {
+        let result = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Result, Error>) in
                 let reader = pipe.fileHandleForReading
                 reader.readabilityHandler = { handle in
@@ -62,6 +65,8 @@ public enum ProcessRunner {
                 if process.isRunning { kill(pid, SIGKILL) }
             }
         }
+        try Task.checkCancellation()
+        return result
     }
 
     /// As `run`, but a status other than 0 is an error.
