@@ -5,7 +5,7 @@
    **System Settings › Privacy & Security** and click **Open Anyway** (once).
 3. Follow the app: it checks your Mac, installs Steam for macOS if needed,
    downloads the Linux build of Counter-Strike 2 from Steam's servers (about
-   60 GB), and offers to add the game to your Steam library.
+   70 GB), and offers to add the game to your Steam library.
 
 After that, opening CS2 Metal checks for updates to the game and to itself,
 then starts the game. Needs an Apple silicon Mac with macOS 14 or newer.
