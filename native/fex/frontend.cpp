@@ -97,8 +97,12 @@ struct Thread {
     uint64_t status;
 };
 
-std::mutex g_threads_lock;
-std::vector<Thread *> g_threads;
+// Never destroyed: when the guest exits, exit() runs the static destructors
+// while the alignment watch and the guest's own threads still run, and a
+// destroyed mutex makes their next lock throw ("mutex lock failed: Invalid
+// argument"), which aborts the process as the game quits.
+std::mutex &g_threads_lock = *new std::mutex;
+std::vector<Thread *> &g_threads = *new std::vector<Thread *>;
 thread_local Thread *t_thread;
 
 constexpr size_t CALLRET_SIZE = FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE;
@@ -245,9 +249,11 @@ public:
 
 class Signals final : public FEXCore::SignalDelegator {};
 
-Syscalls g_syscalls;
-Thunks g_thunks;
-Signals g_signals;
+// Never destroyed either, for the same reason: FEXCore calls them from
+// threads that outlive exit()'s destructors.
+Syscalls &g_syscalls = *new Syscalls;
+Thunks &g_thunks = *new Thunks;
+Signals &g_signals = *new Signals;
 
 Thread *new_thread() {
     auto *t = new Thread {};
