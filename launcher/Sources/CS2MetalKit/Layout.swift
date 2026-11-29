@@ -12,7 +12,7 @@ import Foundation
 ///       data/baselines/cs2-linux.json  the integrity baseline
 ///       data/shims/                  the guest shims, generated before each start
 ///       data/first-launch            marks that the video preset was applied
-///       data/launcher/               the app's own files (the shortcut icon)
+///       data/launcher/               the app's own files (the shortcut and Dock icons)
 ///       logs/                        one log per start, and the game's console logs
 public struct Layout: Sendable, Equatable {
     public let home: URL
@@ -48,6 +48,8 @@ public struct Layout: Sendable, Equatable {
     public var appManifest: URL { game.appendingPathComponent("steamapps/appmanifest_\(SteamApp.id).acf") }
     /// The game's own 512-pixel icon, converted on this Mac for the shortcut.
     public var gameIconBitmap: URL { game.appendingPathComponent("game/csgo/resource/game-icon.bmp") }
+    /// The game's icon as a Dock tile, made on this Mac from `gameIconBitmap`.
+    public var dockIcon: URL { launcherFiles.appendingPathComponent("dock-icon.png") }
     /// The engine starts its console log again at every start.
     public var consoleLog: URL { overlay.appendingPathComponent("game/csgo/console.log") }
 }

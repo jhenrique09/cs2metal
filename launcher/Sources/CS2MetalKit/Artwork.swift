@@ -75,6 +75,28 @@ public enum Artwork {
         context.fillPath()
     }
 
+    /// `image` as a macOS icon: filling the rounded square of the icon grid
+    /// (824 of 1024 points), with the same shadow as the app's own icon.
+    public static func drawTile(_ image: CGImage, in context: CGContext, size: CGFloat) {
+        let inset = size * 100 / 1024
+        let tile = CGRect(x: inset, y: inset * 1.08, width: size - 2 * inset, height: size - 2 * inset)
+        let radius = tile.width * 0.2237
+        let path = CGPath(roundedRect: tile, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: -size * 0.01), blur: size * 0.025,
+                          color: CGColor(gray: 0, alpha: 0.35))
+        context.addPath(path)
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.fillPath()
+        context.restoreGState()
+        context.saveGState()
+        context.addPath(path)
+        context.clip()
+        context.interpolationQuality = .high
+        context.draw(image, in: tile)
+        context.restoreGState()
+    }
+
     public static func iconImage(size: CGFloat) -> NSImage {
         NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }

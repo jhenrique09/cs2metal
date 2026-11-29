@@ -1715,7 +1715,89 @@ extern "C" fn create_window_with_properties(props: u32) -> u64 {
     }
     fit_screen(window);
     commit_layers();
+    if window != 0 {
+        show_dock_icon();
+    }
     window
+}
+
+/// The Dock's icon for the game: the image `CS2METAL_DOCK_ICON` names, which
+/// the app makes from the player's own installation (the game sets none
+/// itself, so the Dock would show the host bundle's). On the main thread
+/// only, where AppKit allows it; a missing or unreadable file changes nothing.
+fn show_dock_icon() {
+    use std::os::unix::ffi::OsStrExt;
+    let Some(path) = std::env::var_os("CS2METAL_DOCK_ICON") else {
+        return;
+    };
+    let Ok(path) = std::ffi::CString::new(path.as_bytes()) else {
+        return;
+    };
+    // SAFETY: pthread_main_np has no preconditions.
+    if unsafe { libc::pthread_main_np() } == 0 {
+        return;
+    }
+    // SAFETY: the Objective-C runtime's lookups by name, and messages with the
+    // signatures Foundation and AppKit declare: +[NSString
+    // stringWithUTF8String:] takes a NUL-terminated string (`path`, alive for
+    // the call), +alloc and -initWithContentsOfFile: return an object or nil
+    // (checked), +sharedApplication returns the application, and
+    // -setApplicationIconImage: takes an image. The image is kept for the life
+    // of the process, as the Dock shows it until then.
+    let shown = unsafe {
+        let string_class = objc_getClass(c"NSString".as_ptr());
+        let image_class = objc_getClass(c"NSImage".as_ptr());
+        let app_class = objc_getClass(c"NSApplication".as_ptr());
+        if string_class.is_null() || image_class.is_null() || app_class.is_null() {
+            false
+        } else {
+            let send = objc_msgSend as *const ();
+            let with_string = std::mem::transmute::<
+                *const (),
+                extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void,
+            >(send);
+            let no_argument = std::mem::transmute::<
+                *const (),
+                extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void,
+            >(send);
+            let with_object = std::mem::transmute::<
+                *const (),
+                extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void,
+            >(send);
+            let file = with_string(
+                string_class,
+                sel_registerName(c"stringWithUTF8String:".as_ptr()),
+                path.as_ptr(),
+            );
+            let blank = no_argument(image_class, sel_registerName(c"alloc".as_ptr()));
+            let image = if file.is_null() || blank.is_null() {
+                std::ptr::null_mut()
+            } else {
+                with_object(
+                    blank,
+                    sel_registerName(c"initWithContentsOfFile:".as_ptr()),
+                    file,
+                )
+            };
+            let application =
+                no_argument(app_class, sel_registerName(c"sharedApplication".as_ptr()));
+            if image.is_null() || application.is_null() {
+                false
+            } else {
+                with_object(
+                    application,
+                    sel_registerName(c"setApplicationIconImage:".as_ptr()),
+                    image,
+                );
+                true
+            }
+        }
+    };
+    if shown {
+        eprintln!("cs2metal: the Dock shows the game's icon");
+    } else {
+        eprintln!("cs2metal: the game's icon could not be shown in the Dock");
+    }
 }
 
 // --- Paths -------------------------------------------------------------------------

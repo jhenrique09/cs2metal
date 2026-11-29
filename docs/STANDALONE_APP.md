@@ -101,6 +101,11 @@ code (`Artwork.swift`): a crosshair on a graphite tile. The game's icon appears
 in the app only once the game is installed, read from the player's own copy
 (`game/csgo/resource/game-icon.bmp`, the file the Steam shortcut uses): Valve's
 artwork is never carried in the app, the disk image, or the repository.
+From that file the app also makes a Dock tile (`DockIcon`,
+`data/launcher/dock-icon.png`): its own Dock icon while it runs, and the
+game's, which the host shows when the game's window opens
+(`CS2METAL_DOCK_ICON`), since the game sets none itself. The icon Finder shows
+for the app before it runs stays the app's own.
 
 ## Languages
 

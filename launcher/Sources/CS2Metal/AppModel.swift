@@ -167,6 +167,20 @@ final class AppModel {
 
     func refreshInstallation() {
         installation = Installation(layout: layout)
+        showGameIconInDock()
+    }
+
+    /// Once the game is installed, the Dock shows its icon, from the player's
+    /// own copy, as a Dock tile (DockIcon).
+    func showGameIconInDock() {
+        guard !isSnapshot else { return }
+        let layout = self.layout
+        Task.detached(priority: .utility) {
+            guard let file = DockIcon.prepare(layout: layout) else { return }
+            await MainActor.run {
+                if let image = NSImage(contentsOf: file) { NSApp.applicationIconImage = image }
+            }
+        }
     }
 
     func setLanguage(_ language: AppLanguage) {
