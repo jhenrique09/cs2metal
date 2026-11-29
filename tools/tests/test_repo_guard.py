@@ -51,6 +51,12 @@ class ContentTests(unittest.TestCase):
         self.assertEqual(reasons(repo_guard.scan_bytes("x.bin", b"abc\x00def")),
                          ["binary content must not be tracked"])
 
+    def test_only_the_games_icon_may_be_binary_and_only_as_png(self) -> None:
+        png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+        self.assertFalse(repo_guard.scan_bytes("launcher/artwork/game-icon.png", png))
+        self.assertTrue(repo_guard.scan_bytes("launcher/artwork/other.png", png))
+        self.assertTrue(repo_guard.scan_bytes("launcher/artwork/game-icon.png", b"\x7fELF\x02\x01\x01"))
+
     def test_text_starting_with_mz_is_text(self) -> None:
         self.assertFalse(repo_guard.scan_bytes("notes.txt", b"MZ is a letter pair."))
 

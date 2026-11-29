@@ -31,7 +31,7 @@ struct WelcomeStep: View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             VStack(spacing: 14) {
-                Image(nsImage: Artwork.iconImage(size: 256)).resizable().frame(width: 104, height: 104)
+                GameIcon(size: 96)
                 Text(L("welcome.title")).font(.largeTitle.weight(.semibold)).multilineTextAlignment(.center)
                 Text(L("welcome.body")).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .frame(maxWidth: 520).fixedSize(horizontal: false, vertical: true)

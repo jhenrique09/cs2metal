@@ -36,28 +36,25 @@ struct StatusIcon: View {
     }
 }
 
-/// The game's icon, read from the player's own installation (the file the
-/// Steam shortcut uses), or the app's icon before the game is there.
+/// The game's icon, which is the app's (Resources/game-icon.png), on a
+/// rounded square as the Dock shows it.
 struct GameIcon: View {
-    @Environment(AppModel.self) private var model
     var size: CGFloat
 
     var body: some View {
-        Image(nsImage: GameIcon.image(at: model.layout.gameIconBitmap) ?? Artwork.iconImage(size: size * 2))
-            .resizable()
-            .interpolation(.high)
-            .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+        Group {
+            if let image = GameIcon.image {
+                Image(nsImage: image).resizable().interpolation(.high)
+            } else {
+                Image(systemName: "gamecontroller.fill").resizable().scaledToFit().padding(size * 0.2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous))
     }
 
-    @MainActor private static var cache: [URL: NSImage] = [:]
-
-    @MainActor static func image(at url: URL) -> NSImage? {
-        if let image = cache[url] { return image }
-        guard let image = NSImage(contentsOf: url) else { return nil }
-        cache[url] = image
-        return image
-    }
+    @MainActor static let image = NSImage(contentsOf: BundledFiles.current().resources.appendingPathComponent("game-icon.png"))
 }
 
 /// A title with a line under it, at the head of a page.

@@ -39,7 +39,8 @@ the built pieces asks for none.
    binary. The game, steamcmd, and the Steam Linux Runtime's libraries are
    downloaded by the app on the player's Mac, from Valve's servers, with an
    anonymous steamcmd sign-in; the shims are generated there from the
-   player's files; the game's icon is converted there.
+   player's files. (Since 29 November 2026 the app carries the game's icon:
+   [decision](GAME_ICON_DECISION.md).)
 4. The app updates itself only to a release of the repository it was built
    from, whose archive matches its published checksum and carries the same
    identifier and the release's version; if the app is signed by a developer

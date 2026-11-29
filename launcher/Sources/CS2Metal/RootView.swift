@@ -130,7 +130,7 @@ struct PlacementView: View {
     var body: some View {
         VStack(spacing: 16) {
             Spacer()
-            Image(nsImage: Artwork.iconImage(size: 256)).resizable().frame(width: 112, height: 112)
+            GameIcon(size: 104)
             Text(L("placement.title")).font(.title2.weight(.semibold))
             Text(L("placement.body")).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).frame(maxWidth: 460)

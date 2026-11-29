@@ -60,11 +60,6 @@ public enum GameLauncher {
         } else {
             environment["CS2METAL_NO_OVERLAY"] = "1"
         }
-        // The game's own icon for the Dock while it runs (DockIcon), when the
-        // player's installation has given one.
-        if FileManager.default.fileExists(atPath: layout.dockIcon.path) {
-            environment["CS2METAL_DOCK_ICON"] = layout.dockIcon.path
-        }
         let stamp = DateFormatter()
         stamp.locale = Locale(identifier: "en_US_POSIX")
         stamp.dateFormat = "yyyyMMdd-HHmmss"

@@ -1,15 +1,18 @@
 // Draws the app's icon and the disk image's background into a directory:
 //
-//     make-artwork <dir>    writes <dir>/AppIcon.icns and <dir>/dmg-background.png
+//     make-artwork <dir> <icon.png>
+//         writes <dir>/AppIcon.icns, the game's icon (launcher/artwork/game-icon.png)
+//         as a macOS icon, and <dir>/dmg-background.png
 //
-// tools/package-app.sh runs it, so that the repository tracks no image.
+// tools/package-app.sh runs it.
 import AppKit
 import CS2MetalKit
 import Foundation
 
 let arguments = CommandLine.arguments
-guard arguments.count == 2 else {
-    FileHandle.standardError.write(Data("usage: make-artwork <dir>\n".utf8))
+guard arguments.count == 3,
+      let icon = NSImage(contentsOf: URL(fileURLWithPath: arguments[2]))?.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+    FileHandle.standardError.write(Data("usage: make-artwork <dir> <icon.png>\n".utf8))
     exit(2)
 }
 let out = URL(fileURLWithPath: arguments[1], isDirectory: true)
@@ -19,7 +22,7 @@ try FileManager.default.createDirectory(at: set, withIntermediateDirectories: tr
 for size in [16, 32, 128, 256, 512] {
     for scale in [1, 2] {
         let name = scale == 1 ? "icon_\(size)x\(size).png" : "icon_\(size)x\(size)@2x.png"
-        guard let png = Artwork.png(pixels: size * scale, draw: { Artwork.drawIcon(in: $0, size: $1) }) else { exit(1) }
+        guard let png = Artwork.png(pixels: size * scale, draw: { Artwork.drawTile(icon, in: $0, size: $1) }) else { exit(1) }
         try png.write(to: set.appendingPathComponent(name))
     }
 }

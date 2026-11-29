@@ -41,7 +41,8 @@ The documentation lives in `docs/`, in this repository. Read
   in the ignored `reports/` directory. Documentation may cite counts, the names of
   public interfaces (glibc, SDL, Vulkan, the public Steamworks API), and the launch
   options and configuration keys needed to describe behavior, not Valve's own export
-  lists or quoted strings.
+  lists or quoted strings. One exception: the game's icon,
+  `launcher/artwork/game-icon.png` (`docs/GAME_ICON_DECISION.md`).
 - Use neutral paths in tracked files: `~`, `$HOME`, or `<game_dir>`, never a real home
   directory.
 - Parsers must never panic on malformed input; return a typed error.

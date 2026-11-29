@@ -48,6 +48,7 @@ These describe the project as it is and change with it.
 | [The launcher starts online by default](ONLINE_DEFAULT_DECISION.md) | Accepted, 27 November 2026: `run.sh` starts the game without `-insecure`, at the player's own risk; `run.sh -offline` and `run-offline.sh` pass it; automated boots are always offline. Replaces the default of the decision above. |
 | [A native arm64 host, without Rosetta](NATIVE_ROUTE_DECISION.md) | Accepted, 28 November 2026, for the `native` branch: FEXCore translates the game's code in an arm64 host; SDL, Vulkan, and Steam run native through thunks. The Rosetta host stays on `main`. |
 | [The shortcut may be added to Steam's library](STEAM_SHORTCUT_DECISION.md) | Accepted, 27 November 2026: `create-shortcut.sh --steam` adds one entry to Steam's list of non-Steam games, only when asked, only while Steam is not running, keeping a copy of the file. |
+| [The app carries the game's icon](GAME_ICON_DECISION.md) | Accepted, 29 November 2026: `launcher/artwork/game-icon.png`, the one game file tracked. |
 
 ## Research and dated records
 

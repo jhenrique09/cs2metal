@@ -36,6 +36,12 @@ BINARY_MAGICS = (
     (b"MZ", "PE binary"),
 )
 
+# The one binary file the repository tracks, by the owner's decision, and the
+# only form it may take.
+ALLOWED_BINARIES = {
+    "launcher/artwork/game-icon.png": b"\x89PNG\r\n\x1a\n",  # docs/GAME_ICON_DECISION.md
+}
+
 SECRET_PATTERNS = (
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "private key"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AWS access key"),
@@ -80,6 +86,9 @@ def scan_name(path: str) -> list[Finding]:
 
 
 def scan_bytes(path: str, data: bytes) -> list[Finding]:
+    allowed = ALLOWED_BINARIES.get(path)
+    if allowed is not None and data.startswith(allowed):
+        return []
     for magic, what in BINARY_MAGICS:
         if data.startswith(magic) and (magic != b"MZ" or b"PE\x00\x00" in data[:1024]):
             return [Finding(path, 0, f"{what} must not be tracked")]

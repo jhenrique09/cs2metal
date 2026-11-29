@@ -19,7 +19,8 @@ offered under the GPL-3.0, which the LGPL permits, with its complete source
 in the repository and the build in `tools/fex-build.sh` and
 `tools/package-app.sh`.
 
-Nothing of Valve's is in the app. Counter-Strike 2, steamcmd, and the Steam
+Of Valve's, the app carries only the game's icon (`launcher/artwork/game-icon.png`,
+[decision](../docs/GAME_ICON_DECISION.md)). Counter-Strike 2, steamcmd, and the Steam
 Linux Runtime are downloaded from Valve's servers on the player's Mac, and the
 game talks to the player's own Steam for macOS. Counter-Strike and Steam are
 trademarks of Valve Corporation; CS2 Metal is not affiliated with or endorsed

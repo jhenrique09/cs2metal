@@ -99,11 +99,12 @@ mkdir -p "$contents/MacOS" "$contents/Helpers" "$contents/Frameworks" "$contents
     "$contents/Resources/vulkan/icd.d" "$contents/Resources/scripts" "$contents/Resources/licenses" "$dist/artwork"
 
 say "drawing the artwork"
-"$artwork_bin" "$dist/artwork" > /dev/null
+"$artwork_bin" "$dist/artwork" launcher/artwork/game-icon.png > /dev/null
 
 say "assembling $app ($version, $commit)"
 cp "$launcher_bin" "$contents/MacOS/CS2Metal"
 cp "$dist/artwork/AppIcon.icns" "$contents/Resources/AppIcon.icns"
+cp launcher/artwork/game-icon.png "$contents/Resources/game-icon.png"
 cp -R launcher/Resources/en.lproj launcher/Resources/pt-BR.lproj "$contents/Resources/"
 for library in ld-linux-x86-64.so.2 libc.so.6 libdl.so.2 libm.so.6 libpthread.so.0 librt.so.1; do
     cp "$glibc/$library" "$contents/Resources/guest/"

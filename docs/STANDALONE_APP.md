@@ -25,7 +25,8 @@ Docker, and they build everything on the player's Mac. The app needs none of
 them: everything that is built is built once, by CI, and carried in the app.
 What the app downloads on the player's Mac is what cannot be shipped: the
 game, steamcmd, and two libraries of the Steam Linux Runtime, each from
-Valve's servers. Nothing of Valve's is in the app.
+Valve's servers. Of Valve's, the app carries only the game's icon
+([decision](GAME_ICON_DECISION.md)).
 
 ## What the app does
 
@@ -102,16 +103,12 @@ environment variables for the overlay, and the microphone.
 ## Look
 
 The app uses the system's own controls, colours, and appearance (light or
-dark), in standard forms and a standard window. Its icon is its own, drawn in
-code (`Artwork.swift`): a crosshair on a graphite tile. The game's icon appears
-in the app only once the game is installed, read from the player's own copy
-(`game/csgo/resource/game-icon.bmp`, the file the Steam shortcut uses): Valve's
-artwork is never carried in the app, the disk image, or the repository.
-From that file the app also makes a Dock tile (`DockIcon`,
-`data/launcher/dock-icon.png`): its own Dock icon while it runs, and the
-game's, which the host shows when the game's window opens
-(`CS2METAL_DOCK_ICON`), since the game sets none itself. The icon Finder shows
-for the app before it runs stays the app's own.
+dark), in standard forms and a standard window. Its icon is Counter-Strike 2's
+own, `launcher/artwork/game-icon.png`, drawn on the rounded square of a macOS
+icon at build time (`make-artwork`): the app, the host (so the Dock shows it
+while the game runs), the disk image, and the launcher's header all show it.
+Carrying it is the owner's [decision](GAME_ICON_DECISION.md) of 29 November
+2026.
 
 ## Languages
 

@@ -17,8 +17,8 @@ let package = Package(
         // Everything that is not drawing a window: testable on its own.
         .target(name: "CS2MetalKit", path: "Sources/CS2MetalKit", swiftSettings: settings),
         .executableTarget(name: "CS2Metal", dependencies: ["CS2MetalKit"], path: "Sources/CS2Metal", swiftSettings: settings),
-        // Draws the app's icon and the disk image's background at build time,
-        // so that no image is tracked.
+        // Draws the app's icon, from launcher/artwork/game-icon.png, and the
+        // disk image's background at build time.
         .executableTarget(name: "make-artwork", dependencies: ["CS2MetalKit"], path: "Sources/make-artwork"),
         .testTarget(name: "CS2MetalKitTests", dependencies: ["CS2MetalKit"], path: "Tests/CS2MetalKitTests", swiftSettings: settings),
     ],

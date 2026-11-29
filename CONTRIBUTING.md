@@ -43,7 +43,8 @@ fails.
 
 ## What never goes in
 
-- Game files or anything copied or dumped from them.
+- Game files or anything copied or dumped from them, except the game's icon,
+  `launcher/artwork/game-icon.png` ([decision](docs/GAME_ICON_DECISION.md)).
 - Steam credentials, sentry files (`ssfn*`), `loginusers.vdf`, `config.vdf`, or any
   token, key, or password.
 - Machine-specific paths such as a real home directory.
