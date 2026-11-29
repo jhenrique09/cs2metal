@@ -128,6 +128,10 @@ private struct StatusSection: View {
                     if updateAvailable, !model.isBusy {
                         Button(L("update.notes")) { model.openReleasePage() }.buttonStyle(.link)
                         Button(L("update.install")) { model.updateAppNow() }
+                    } else if model.appUpdate == .checking {
+                        ProgressView().controlSize(.small)
+                    } else if !installingUpdate {
+                        Button(L("settings.checkNow")) { Task { await model.checkAppUpdate(force: true) } }
                     }
                 }
             }
@@ -149,6 +153,11 @@ private struct StatusSection: View {
             guard !model.isSnapshot else { return }
             model.shortcutAdded = SteamShortcuts.isListed(userdata: model.steamPaths.userdata, exe: AppModel.shortcutProgram)
         }
+    }
+
+    private var installingUpdate: Bool {
+        if case .installing = model.appUpdate { return true }
+        return false
     }
 
     private var updateAvailable: Bool {
