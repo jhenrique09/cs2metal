@@ -1,176 +1,165 @@
 import CS2MetalKit
 import SwiftUI
 
-/// The launcher: what is installed, the Play button, and what happens on the
-/// way to the game.
+/// The launcher: the game, the Play button, what is happening on the way to
+/// the game, and how things stand.
 struct HomeView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        HStack(alignment: .top, spacing: 36) {
-            VStack(alignment: .leading, spacing: 0) {
-                Spacer(minLength: 0)
-                Text(L("home.kicker")).font(Theme.label).tracking(2.2).foregroundStyle(Theme.amber)
-                Text("Counter-Strike 2").font(Theme.title(46)).foregroundStyle(Theme.text)
-                    .padding(.top, 8)
-                HStack(spacing: 8) {
-                    if let build = model.installation.build {
-                        Chip(text: L("home.build", build), systemImage: "shippingbox.fill")
-                    }
-                    if model.playsOnline {
-                        Chip(text: L("home.online"), systemImage: "globe", tint: Theme.amber)
-                    } else {
-                        Chip(text: L("home.offline"), systemImage: "person.2.fill", tint: Theme.secondary)
-                    }
-                    Chip(text: "Apple silicon", systemImage: "cpu")
+        VStack(spacing: 0) {
+            Header()
+                .padding(.horizontal, 28)
+                .padding(.top, 22)
+                .padding(.bottom, 6)
+            Form {
+                if model.session != nil || model.activity != nil {
+                    Section { ActivitySection() }
                 }
-                .padding(.top, 14)
-                ActionArea()
-                    .padding(.top, 30)
-                    .frame(maxWidth: 520, alignment: .leading)
-                Spacer(minLength: 0)
+                StatusSection()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            StatusColumn().frame(width: 300)
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .scrollDisabled(true)
+            Footer()
+                .padding(.horizontal, 28)
+                .padding(.bottom, 14)
         }
-        .padding(.horizontal, 48)
-        .padding(.bottom, 26)
-        .overlay(alignment: .bottomLeading) { Footer().padding(.horizontal, 48).padding(.bottom, 14) }
-        .animation(.easeInOut(duration: 0.25), value: model.activity)
-        .animation(.easeInOut(duration: 0.25), value: model.countdown)
+        .animation(.easeInOut(duration: 0.2), value: model.activity)
+        .animation(.easeInOut(duration: 0.2), value: model.countdown)
     }
 }
 
-/// The Play button, or what replaces it: the countdown, the steps before the
-/// start, or the game while it runs.
-private struct ActionArea: View {
+/// The game's icon and name, and the Play button.
+private struct Header: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 18) {
+            GameIcon(size: 72)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Counter-Strike 2").font(.title.weight(.semibold))
+                Text(subtitle).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 12)
+            if model.countdown != nil {
+                Button(L("common.cancel")) { model.cancelCountdown() }
+                    .controlSize(.large)
+            }
+            Button {
+                model.play()
+            } label: {
+                Text(model.countdown.map { L("home.playIn", $0) } ?? L("home.play"))
+                    .monospacedDigit()
+                    .frame(minWidth: 110)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.extraLarge)
+            .keyboardShortcut(.defaultAction)
+            .disabled(model.session != nil || model.activity != nil)
+        }
+    }
+
+    private var subtitle: String {
+        var parts: [String] = []
+        if let build = model.installation.build { parts.append(L("home.build", build)) }
+        if !model.playsOnline { parts.append(L("home.offline")) }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// The game while it runs, or the steps before it starts.
+private struct ActivitySection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         if let session = model.session {
-            Panel {
-                HStack(spacing: 16) {
-                    ZStack {
-                        Circle().fill(Theme.success.opacity(0.15)).frame(width: 44, height: 44)
-                        Image(systemName: "gamecontroller.fill").foregroundStyle(Theme.success)
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(L("running.title")).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                        TimelineView(.periodic(from: session.started, by: 1)) { context in
-                            Text(L("running.detail", ByteFormat.duration(context.date.timeIntervalSince(session.started))))
-                                .font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.secondary)
-                        }
-                    }
-                    Spacer()
-                    Button(L("running.show")) { model.showGame() }.buttonStyle(SecondaryButtonStyle())
+            LabeledContent {
+                HStack {
+                    Button(L("running.show")) { model.showGame() }
                     Menu {
                         Button(L("running.quit")) { model.stopGame() }
                         Button(L("running.forceQuit")) { model.stopGame(force: true) }
                         Divider()
                         Button(L("notice.showLog")) { model.open(session.plan.log) }
                     } label: {
-                        Image(systemName: "ellipsis.circle").font(.system(size: 16))
+                        Image(systemName: "ellipsis")
                     }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                }
+            } label: {
+                Text(L("running.title"))
+                TimelineView(.periodic(from: session.started, by: 1)) { context in
+                    Text(L("running.detail", ByteFormat.duration(context.date.timeIntervalSince(session.started))))
+                        .monospacedDigit()
                 }
             }
         } else if let activity = model.activity {
-            Panel {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 12) {
-                        ProgressView().controlSize(.small)
-                        Text(activity.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                        Spacer()
-                        switch activity.action {
-                        case .cancel: Button(L("common.cancel")) { model.cancelActivity() }.buttonStyle(GhostButtonStyle())
-                        case .skipSteamWait: Button(L("activity.waitingSteam.skip")) { model.skipWaitingForSteam() }
-                            .buttonStyle(SecondaryButtonStyle())
-                        case nil: EmptyView()
-                        }
-                    }
-                    if let detail = activity.detail {
-                        Text(detail).font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if activity.fraction != nil {
-                        MetalProgressBar(value: activity.fraction, height: 6)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(activity.title)
+                    Spacer()
+                    switch activity.action {
+                    case .cancel: Button(L("common.cancel")) { model.cancelActivity() }
+                    case .skipSteamWait: Button(L("activity.waitingSteam.skip")) { model.skipWaitingForSteam() }
+                    case nil: EmptyView()
                     }
                 }
-            }
-        } else {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 14) {
-                    Button {
-                        model.play()
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "play.fill")
-                            Text(model.countdown.map { L("home.playIn", $0) } ?? L("home.play"))
-                                .monospacedDigit()
-                        }
-                        .frame(minWidth: 190)
-                    }
-                    .buttonStyle(PrimaryButtonStyle(large: true))
-                    .keyboardShortcut(.defaultAction)
-                    if model.countdown != nil {
-                        Button(L("common.cancel")) { model.cancelCountdown() }.buttonStyle(SecondaryButtonStyle())
-                    }
+                if let fraction = activity.fraction {
+                    ProgressView(value: fraction)
+                } else {
+                    ProgressView().progressViewStyle(.linear)
                 }
-                Text(model.playsOnline ? L("home.onlineNote") : L("home.offlineNote"))
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let detail = activity.detail {
+                    Text(detail).font(.callout).foregroundStyle(.secondary).monospacedDigit()
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+            .padding(.vertical, 2)
         }
     }
 }
 
-/// What stands where: the game, Steam, the app, the library entry.
-private struct StatusColumn: View {
+/// What stands where: Steam, the app, the library entry.
+private struct StatusSection: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        VStack(spacing: 12) {
-            Spacer(minLength: 0)
-            Panel(padding: 14) {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(L("home.status")).font(Theme.label).tracking(1.6).foregroundStyle(Theme.tertiary)
-                    StatusLine(icon: "shippingbox.fill", title: L("home.status.game"),
-                               value: model.installation.build.map { L("home.build", $0) } ?? "—")
-                    StatusLine(icon: "person.crop.circle.fill", title: "Steam", value: steamText)
-                    StatusLine(icon: "sparkles", title: "CS2 Metal", value: appText, tint: appTint)
-                    if case .available = model.appUpdate, !model.isBusy {
-                        HStack(spacing: 8) {
-                            Button(L("update.install")) { model.updateAppNow() }.buttonStyle(PrimaryButtonStyle())
-                            Button(L("update.notes")) { model.openReleasePage() }.buttonStyle(GhostButtonStyle())
-                        }
-                        .padding(.top, 2)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            Panel(padding: 14) {
-                HStack(spacing: 12) {
-                    Image(systemName: "books.vertical.fill").foregroundStyle(Theme.accentGradient)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("home.library")).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.text)
-                        Text(model.shortcutAdded ? L("home.library.added") : L("home.library.detail"))
-                            .font(.system(size: 11)).foregroundStyle(Theme.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 4)
-                    if !model.shortcutAdded {
-                        Button(L("home.library.add")) { Task { await model.addToSteam() } }
-                            .buttonStyle(SecondaryButtonStyle()).disabled(model.isBusy || model.shortcutBusy)
+        Section {
+            LabeledContent("Steam", value: steamText)
+            LabeledContent(L("home.status.launcher")) {
+                HStack(spacing: 10) {
+                    Text(appText).foregroundStyle(updateAvailable ? Color.accentColor : .secondary)
+                    if updateAvailable, !model.isBusy {
+                        Button(L("update.notes")) { model.openReleasePage() }.buttonStyle(.link)
+                        Button(L("update.install")) { model.updateAppNow() }
                     }
                 }
             }
-            Spacer(minLength: 0)
+            LabeledContent(L("home.library")) {
+                if model.shortcutAdded {
+                    Text(L("home.library.added")).foregroundStyle(.secondary)
+                } else {
+                    Button(L("home.library.add")) { Task { await model.addToSteam() } }
+                        .disabled(model.isBusy || model.shortcutBusy)
+                }
+            }
+        } footer: {
+            if !model.playsOnline {
+                Text(L("home.offlineNote")).font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
-        .padding(.bottom, 28)
         .onAppear {
             guard !model.isSnapshot else { return }
             model.shortcutAdded = SteamShortcuts.isListed(userdata: model.steamPaths.userdata, exe: Bundle.main.bundleURL.path)
         }
+    }
+
+    private var updateAvailable: Bool {
+        if case .available = model.appUpdate { return true }
+        return false
     }
 
     private var steamText: String {
@@ -190,46 +179,24 @@ private struct StatusColumn: View {
         case .idle, .upToDate: return L("home.status.upToDate", AppVersion.current)
         }
     }
-
-    private var appTint: Color {
-        if case .available = model.appUpdate { return Theme.amber }
-        return Theme.secondary
-    }
-}
-
-private struct StatusLine: View {
-    var icon: String
-    var title: String
-    var value: String
-    var tint: Color = Theme.secondary
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(Theme.tertiary).frame(width: 16)
-            Text(title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text)
-            Spacer(minLength: 6)
-            Text(value).font(.system(size: 12)).foregroundStyle(tint).lineLimit(1).truncationMode(.middle)
-        }
-    }
 }
 
 private struct Footer: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        HStack(spacing: 4) {
-            Button(L("home.logs")) { model.openLogs() }.buttonStyle(GhostButtonStyle())
-            Text("·").foregroundStyle(Theme.tertiary)
-            Button(L("home.dataFolder")) { model.openDataFolder() }.buttonStyle(GhostButtonStyle())
-            Text("·").foregroundStyle(Theme.tertiary)
+        HStack(spacing: 16) {
+            Button(L("home.logs")) { model.openLogs() }
+            Button(L("home.dataFolder")) { model.openDataFolder() }
             Button(L("home.help")) {
                 if let repository = AppVersion.repository, let url = URL(string: "https://github.com/\(repository)#readme") {
                     NSWorkspace.shared.open(url)
                 }
             }
-            .buttonStyle(GhostButtonStyle())
             Spacer()
-            Text(L("home.disclaimer")).font(.system(size: 10.5)).foregroundStyle(Theme.tertiary)
+            Text(L("home.disclaimer")).foregroundStyle(.tertiary)
         }
+        .buttonStyle(.link)
+        .font(.callout)
     }
 }

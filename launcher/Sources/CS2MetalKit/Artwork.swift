@@ -2,130 +2,77 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-/// The app's emblem and icon, drawn in code so that the repository holds no
-/// image. The emblem is cs2metal's own: a sight ring on brushed metal. Nothing
-/// of Valve's artwork is used.
+/// The app's icon, drawn in code so that the repository holds no image: a
+/// crosshair on a graphite tile, cs2metal's own. Nothing of Valve's artwork is
+/// used; the game's own icon is shown only from the player's installation.
 public enum Artwork {
-    public static let amberLight = CGColor(srgbRed: 1.00, green: 0.78, blue: 0.42, alpha: 1)
-    public static let amber = CGColor(srgbRed: 1.00, green: 0.55, blue: 0.16, alpha: 1)
-    public static let amberDeep = CGColor(srgbRed: 0.93, green: 0.36, blue: 0.08, alpha: 1)
+    public static let accent = CGColor(srgbRed: 0.96, green: 0.58, blue: 0.20, alpha: 1)
+    static let mark = CGColor(srgbRed: 0.95, green: 0.95, blue: 0.94, alpha: 1)
 
-    /// The full icon: the emblem on a metal tile, in the macOS icon grid (the
-    /// tile is 824 of 1024 points, with a shadow beneath).
+    /// The icon, in the macOS icon grid: a tile of 824 of 1024 points, with a
+    /// shadow beneath.
     public static func drawIcon(in context: CGContext, size: CGFloat) {
         let inset = size * 100 / 1024
         let tile = CGRect(x: inset, y: inset * 1.08, width: size - 2 * inset, height: size - 2 * inset)
         let radius = tile.width * 0.2237
         let path = CGPath(roundedRect: tile, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        let space = CGColorSpace(name: CGColorSpace.sRGB)
 
         context.saveGState()
-        context.setShadow(offset: CGSize(width: 0, height: -size * 0.012), blur: size * 0.03,
-                          color: CGColor(gray: 0, alpha: 0.45))
+        context.setShadow(offset: CGSize(width: 0, height: -size * 0.01), blur: size * 0.025,
+                          color: CGColor(gray: 0, alpha: 0.35))
         context.addPath(path)
-        context.setFillColor(CGColor(srgbRed: 0.06, green: 0.07, blue: 0.08, alpha: 1))
+        context.setFillColor(CGColor(srgbRed: 0.13, green: 0.135, blue: 0.15, alpha: 1))
         context.fillPath()
         context.restoreGState()
 
         context.saveGState()
         context.addPath(path)
         context.clip()
-        drawMetal(in: context, rect: tile)
-        drawEmblem(in: context, center: CGPoint(x: tile.midX, y: tile.midY), radius: tile.width * 0.33)
-        // A sheen across the top.
-        let sheen = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                               colors: [CGColor(gray: 1, alpha: 0.14), CGColor(gray: 1, alpha: 0)] as CFArray,
-                               locations: [0, 1])!
-        context.drawLinearGradient(sheen, start: CGPoint(x: tile.minX, y: tile.maxY),
-                                   end: CGPoint(x: tile.midX, y: tile.midY), options: [])
+        let ground = CGGradient(colorsSpace: space, colors: [
+            CGColor(srgbRed: 0.22, green: 0.225, blue: 0.24, alpha: 1),
+            CGColor(srgbRed: 0.11, green: 0.115, blue: 0.125, alpha: 1),
+        ] as CFArray, locations: [0, 1])!
+        context.drawLinearGradient(ground, start: CGPoint(x: tile.midX, y: tile.maxY),
+                                   end: CGPoint(x: tile.midX, y: tile.minY), options: [])
+        drawCrosshair(in: context, center: CGPoint(x: tile.midX, y: tile.midY), span: tile.width)
         context.restoreGState()
 
-        // A fine rim.
+        // A hairline inside the edge, lighter at the top.
+        context.saveGState()
         context.addPath(path)
-        context.setStrokeColor(CGColor(gray: 1, alpha: 0.12))
+        context.clip()
+        context.addPath(CGPath(roundedRect: tile.insetBy(dx: size / 1024, dy: size / 1024),
+                               cornerWidth: radius, cornerHeight: radius, transform: nil))
+        context.setStrokeColor(CGColor(gray: 1, alpha: 0.10))
         context.setLineWidth(max(size / 512, 0.5))
         context.strokePath()
+        context.restoreGState()
     }
 
-    /// Dark brushed metal: a graphite gradient under faint horizontal strokes.
-    public static func drawMetal(in context: CGContext, rect: CGRect) {
-        let space = CGColorSpace(name: CGColorSpace.sRGB)
-        let base = CGGradient(colorsSpace: space, colors: [
-            CGColor(srgbRed: 0.20, green: 0.22, blue: 0.25, alpha: 1),
-            CGColor(srgbRed: 0.09, green: 0.10, blue: 0.12, alpha: 1),
-            CGColor(srgbRed: 0.05, green: 0.055, blue: 0.065, alpha: 1),
-        ] as CFArray, locations: [0, 0.55, 1])!
-        context.drawLinearGradient(base, start: CGPoint(x: rect.midX, y: rect.maxY),
-                                   end: CGPoint(x: rect.midX, y: rect.minY), options: [])
-        var seed: UInt32 = 0x9E37_79B9
-        let step = max(rect.height / 340, 0.5)
-        var y = rect.minY
-        context.setLineWidth(step * 0.6)
-        while y < rect.maxY {
-            seed = seed &* 1_664_525 &+ 1_013_904_223
-            let alpha = CGFloat(seed >> 24) / 255 * 0.05
-            context.setStrokeColor(CGColor(gray: seed & 1 == 0 ? 1 : 0, alpha: alpha))
-            context.move(to: CGPoint(x: rect.minX, y: y))
-            context.addLine(to: CGPoint(x: rect.maxX, y: y))
-            context.strokePath()
-            y += step
-        }
-    }
-
-    /// The sight: a ring broken at the four points, ticks pointing in, a dot.
-    public static func drawEmblem(in context: CGContext, center: CGPoint, radius: CGFloat) {
-        let space = CGColorSpace(name: CGColorSpace.sRGB)
-        let thickness = radius * 0.17
-        let gap = CGFloat.pi / 9
-        let shape = CGMutablePath()
+    /// Four bars around a gap, and a dot in the accent: a player's crosshair.
+    public static func drawCrosshair(in context: CGContext, center: CGPoint, span: CGFloat) {
+        let thickness = span * 0.056
+        let gap = span * 0.085
+        let length = span * 0.19
+        let corner = thickness * 0.22
+        context.setFillColor(mark)
         for quarter in 0..<4 {
-            // Each quarter is its own stroke, broken where a tick passes.
-            let start = CGFloat(quarter) * .pi / 2 + gap / 2
-            let end = start + .pi / 2 - gap
-            shape.move(to: CGPoint(x: center.x + cos(start) * radius, y: center.y + sin(start) * radius))
-            shape.addArc(center: center, radius: radius, startAngle: start, endAngle: end, clockwise: false)
+            let bar: CGRect
+            switch quarter {
+            case 0: bar = CGRect(x: center.x + gap, y: center.y - thickness / 2, width: length, height: thickness)
+            case 1: bar = CGRect(x: center.x - thickness / 2, y: center.y + gap, width: thickness, height: length)
+            case 2: bar = CGRect(x: center.x - gap - length, y: center.y - thickness / 2, width: length, height: thickness)
+            default: bar = CGRect(x: center.x - thickness / 2, y: center.y - gap - length, width: thickness, height: length)
+            }
+            context.addPath(CGPath(roundedRect: bar, cornerWidth: corner, cornerHeight: corner, transform: nil))
         }
-        let ring = shape.copy(strokingWithWidth: thickness, lineCap: .round, lineJoin: .round, miterLimit: 1)
-        let ticks = CGMutablePath()
-        for quarter in 0..<4 {
-            let angle = CGFloat(quarter) * .pi / 2
-            let outer = radius + thickness * 0.2
-            let inner = radius * 0.52
-            ticks.move(to: CGPoint(x: center.x + cos(angle) * outer, y: center.y + sin(angle) * outer))
-            ticks.addLine(to: CGPoint(x: center.x + cos(angle) * inner, y: center.y + sin(angle) * inner))
-        }
-        let tickShape = ticks.copy(strokingWithWidth: thickness * 0.62, lineCap: .round, lineJoin: .round, miterLimit: 1)
-        let dot = CGPath(ellipseIn: CGRect(x: center.x - thickness * 0.55, y: center.y - thickness * 0.55,
-                                          width: thickness * 1.1, height: thickness * 1.1), transform: nil)
-        let all = CGMutablePath()
-        all.addPath(ring)
-        all.addPath(tickShape)
-        all.addPath(dot)
-
-        // A glow beneath, then the metal of the sight: amber from light to deep.
-        context.saveGState()
-        context.setShadow(offset: .zero, blur: radius * 0.35, color: CGColor(srgbRed: 1, green: 0.45, blue: 0.1, alpha: 0.55))
-        context.addPath(all)
-        context.setFillColor(amber)
         context.fillPath()
-        context.restoreGState()
-
-        context.saveGState()
-        context.addPath(all)
-        context.clip()
-        let fill = CGGradient(colorsSpace: space, colors: [amberLight, amber, amberDeep] as CFArray, locations: [0, 0.5, 1])!
-        context.drawLinearGradient(fill, start: CGPoint(x: center.x - radius, y: center.y + radius),
-                                   end: CGPoint(x: center.x + radius, y: center.y - radius), options: [])
-        context.restoreGState()
-
-    }
-
-    /// The emblem alone, on a transparent ground, for the app's own windows.
-    public static func emblemImage(size: CGFloat) -> NSImage {
-        NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            drawEmblem(in: context, center: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width * 0.36)
-            return true
-        }
+        let dot = thickness * 1.2
+        context.setFillColor(accent)
+        context.addPath(CGPath(roundedRect: CGRect(x: center.x - dot / 2, y: center.y - dot / 2, width: dot, height: dot),
+                               cornerWidth: corner, cornerHeight: corner, transform: nil))
+        context.fillPath()
     }
 
     public static func iconImage(size: CGFloat) -> NSImage {

@@ -10,9 +10,8 @@ struct CS2MetalApp: App {
         Window("CS2 Metal", id: "main") {
             RootView()
                 .environment(delegate.model)
-                .frame(width: 960, height: 620)
         }
-        .windowStyle(.hiddenTitleBar)
+        .windowToolbarStyle(.unified(showsTitle: true))
         .windowResizability(.contentSize)
         .commands {
             CommandGroup(replacing: .appSettings) {

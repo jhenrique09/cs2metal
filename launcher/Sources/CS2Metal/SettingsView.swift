@@ -8,98 +8,87 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var prefs = model.prefs
         VStack(spacing: 0) {
-            HStack {
-                Text(L("settings.title")).font(Theme.title(20)).foregroundStyle(Theme.text)
-                Spacer()
-                Button(L("common.done")) { dismiss() }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction)
-            }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 18)
-            Divider().overlay(Theme.panelStroke)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    section(L("settings.section.general")) {
-                        row(L("settings.language")) {
-                            Picker("", selection: Binding(get: { model.prefs.language }, set: { model.setLanguage($0) })) {
-                                ForEach(AppLanguage.allCases, id: \.self) { Text($0.nativeName).tag($0) }
-                            }
-                            .labelsHidden().frame(width: 200)
-                        }
-                        OptionToggle(isOn: $prefs.autoStart, title: L("settings.autoStart"), detail: L("settings.autoStart.detail"))
-                        OptionToggle(isOn: $prefs.autoUpdateApp, title: L("settings.autoUpdate"), detail: L("settings.autoUpdate.detail"))
-                        HStack {
-                            Text(updateText).font(.system(size: 12)).foregroundStyle(Theme.secondary)
-                            Spacer()
-                            Button(L("settings.checkNow")) { Task { await model.checkAppUpdate(force: true) } }
-                                .buttonStyle(SecondaryButtonStyle())
-                        }
+            Form {
+                Section(L("settings.section.general")) {
+                    Picker(L("settings.language"), selection: Binding(get: { model.prefs.language }, set: { model.setLanguage($0) })) {
+                        ForEach(AppLanguage.allCases, id: \.self) { Text($0.nativeName).tag($0) }
                     }
-                    section(L("settings.section.game")) {
-                        row(L("settings.mode")) {
-                            Picker("", selection: $prefs.online) {
-                                Text(L("settings.mode.online")).tag(true)
-                                Text(L("settings.mode.offline")).tag(false)
-                            }
-                            .pickerStyle(.segmented).labelsHidden().frame(width: 260)
-                        }
-                        Text(prefs.online ? L("settings.mode.onlineNote") : L("settings.mode.offlineNote"))
-                            .font(.system(size: 11.5)).foregroundStyle(Theme.tertiary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        OptionToggle(isOn: $prefs.overlay, title: L("settings.overlay"), detail: L("settings.overlay.detail"))
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(L("settings.launchOptions")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                            TextField("+fps_max 0", text: $prefs.launchOptions)
-                                .textFieldStyle(.roundedBorder).font(.system(size: 12, design: .monospaced))
-                            Text(L("settings.launchOptions.detail")).font(.system(size: 11.5)).foregroundStyle(Theme.tertiary)
-                        }
+                    Toggle(isOn: $prefs.autoStart) {
+                        Text(L("settings.autoStart"))
+                        Text(L("settings.autoStart.detail"))
                     }
-                    section(L("settings.section.files")) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(L("settings.location")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                                Text((model.layout.home.path as NSString).abbreviatingWithTildeInPath)
-                                    .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Theme.secondary)
-                            }
-                            Spacer()
-                            Button(L("settings.reveal")) { model.openDataFolder() }.buttonStyle(SecondaryButtonStyle())
-                        }
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(L("settings.repair")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                                Text(L("settings.repair.detail")).font(.system(size: 11.5)).foregroundStyle(Theme.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer()
-                            Button(L("settings.repair.button")) { model.repairGame() }.buttonStyle(SecondaryButtonStyle())
-                                .disabled(model.isBusy)
-                        }
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(L("home.library")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                                Text(model.shortcutAdded ? L("home.library.added") : L("home.library.detail"))
-                                    .font(.system(size: 11.5)).foregroundStyle(Theme.secondary)
-                            }
-                            Spacer()
-                            Button(model.shortcutAdded ? L("settings.library.again") : L("home.library.add")) {
-                                Task { await model.addToSteam() }
-                            }
-                            .buttonStyle(SecondaryButtonStyle()).disabled(model.isBusy || model.shortcutBusy)
-                        }
+                    Toggle(isOn: $prefs.autoUpdateApp) {
+                        Text(L("settings.autoUpdate"))
+                        Text(L("settings.autoUpdate.detail"))
                     }
-                    section(L("settings.section.about")) {
-                        Text(L("settings.about", AppVersion.current, AppVersion.commit ?? "—"))
-                            .font(.system(size: 12)).foregroundStyle(Theme.secondary).textSelection(.enabled)
-                        Text(L("welcome.disclaimer")).font(.system(size: 11)).foregroundStyle(Theme.tertiary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    LabeledContent {
+                        Button(L("settings.checkNow")) { Task { await model.checkAppUpdate(force: true) } }
+                    } label: {
+                        Text(updateText)
                     }
                 }
-                .padding(24)
+                Section {
+                    Picker(L("settings.mode"), selection: $prefs.online) {
+                        Text(L("settings.mode.online")).tag(true)
+                        Text(L("settings.mode.offline")).tag(false)
+                    }
+                    Toggle(isOn: $prefs.overlay) {
+                        Text(L("settings.overlay"))
+                        Text(L("settings.overlay.detail"))
+                    }
+                    LabeledContent(L("settings.launchOptions")) {
+                        TextField(L("settings.launchOptions"), text: $prefs.launchOptions, prompt: Text("+fps_max 0"))
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                            .font(.body.monospaced())
+                    }
+                } header: {
+                    Text(L("settings.section.game"))
+                } footer: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(prefs.online ? L("settings.mode.onlineNote") : L("settings.mode.offlineNote"))
+                        Text(L("settings.launchOptions.detail"))
+                    }
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Section(L("settings.section.files")) {
+                    DetailRow(title: L("settings.location"),
+                              detail: (model.layout.home.path as NSString).abbreviatingWithTildeInPath) {
+                        Button(L("settings.reveal")) { model.openDataFolder() }
+                    }
+                    DetailRow(title: L("settings.repair"), detail: L("settings.repair.detail")) {
+                        Button(L("settings.repair.button")) { model.repairGame() }.disabled(model.isBusy)
+                    }
+                    DetailRow(title: L("home.library"),
+                              detail: model.shortcutAdded ? L("home.library.added") : L("home.library.detail")) {
+                        Button(model.shortcutAdded ? L("settings.library.again") : L("home.library.add")) {
+                            Task { await model.addToSteam() }
+                        }
+                        .disabled(model.isBusy || model.shortcutBusy)
+                    }
+                }
+                Section {
+                    Text(L("settings.about", AppVersion.current, AppVersion.commit ?? "—"))
+                        .textSelection(.enabled)
+                } header: {
+                    Text(L("settings.section.about"))
+                } footer: {
+                    Text(L("welcome.disclaimer")).font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            BottomBar {
+                Spacer()
+                Button(L("common.done")) { dismiss() }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 600, height: 620)
-        .background(MetalBackground())
-        .preferredColorScheme(.dark)
-        .tint(Theme.amber)
+        .frame(width: 560, height: 640)
+        .background(.background)
     }
 
     private var updateText: String {
@@ -112,23 +101,6 @@ struct SettingsView: View {
         case .idle: return L("home.status.version", AppVersion.current)
         }
     }
-
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title.uppercased()).font(Theme.label).tracking(1.6).foregroundStyle(Theme.tertiary)
-            Panel(padding: 16) {
-                VStack(alignment: .leading, spacing: 14) { content() }.frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-
-    private func row<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
-        HStack {
-            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-            Spacer()
-            control()
-        }
-    }
 }
 
 /// Asked before the first online start: what playing online through this
@@ -138,40 +110,31 @@ struct OnlineRiskView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                Image(systemName: "exclamationmark.shield.fill").font(.system(size: 26)).foregroundStyle(Theme.warning)
-                Text(L("risk.title")).font(Theme.title(20)).foregroundStyle(Theme.text)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                Image(systemName: "exclamationmark.shield").font(.system(size: 32)).foregroundStyle(Theme.warning)
+                Text(L("risk.title")).font(.title3.weight(.semibold))
+                Text(L("risk.body")).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach([L("risk.point.vac"), L("risk.point.account"), L("risk.point.offline")], id: \.self) { point in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("•").foregroundStyle(.secondary)
+                            Text(point).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
             }
-            Text(L("risk.body")).font(.system(size: 13)).foregroundStyle(Theme.secondary)
-                .fixedSize(horizontal: false, vertical: true).lineSpacing(2)
-            VStack(alignment: .leading, spacing: 8) {
-                Bullet(text: L("risk.point.vac"))
-                Bullet(text: L("risk.point.account"))
-                Bullet(text: L("risk.point.offline"))
-            }
-            HStack {
-                Button(L("common.cancel")) { dismiss() }.buttonStyle(GhostButtonStyle()).keyboardShortcut(.cancelAction)
+            .padding(24)
+            BottomBar {
+                Button(L("common.cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(L("risk.offline")) { model.acceptOnlineRisk(online: false) }.buttonStyle(SecondaryButtonStyle())
-                Button(L("risk.online")) { model.acceptOnlineRisk(online: true) }.buttonStyle(PrimaryButtonStyle())
+                Button(L("risk.offline")) { model.acceptOnlineRisk(online: false) }
+                Button(L("risk.online")) { model.acceptOnlineRisk(online: true) }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
             }
-            .padding(.top, 6)
         }
-        .padding(26)
-        .frame(width: 520)
-        .background(MetalBackground())
-        .preferredColorScheme(.dark)
-    }
-}
-
-private struct Bullet: View {
-    var text: String
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Circle().fill(Theme.amber).frame(width: 5, height: 5).offset(y: -2)
-            Text(text).font(.system(size: 12.5)).foregroundStyle(Theme.text.opacity(0.85))
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        .frame(width: 500)
+        .background(.background)
     }
 }

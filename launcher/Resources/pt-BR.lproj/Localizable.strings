@@ -5,17 +5,15 @@
 
 "common.back" = "Voltar";
 "common.cancel" = "Cancelar";
+"common.close" = "Fechar";
 "common.done" = "OK";
 
 
 "format.rate" = "%@/s";
 
-"setup.step.welcome" = "Boas-vindas";
-"setup.step.requirements" = "Seu Mac";
-"setup.step.install" = "Download";
-"setup.step.ready" = "Pronto";
 
-"welcome.kicker" = "COUNTER-STRIKE 2 PARA APPLE SILICON";
+"setup.stepOf" = "Passo %ld de %ld";
+
 "welcome.title" = "Jogue Counter-Strike 2 no seu Mac.";
 "welcome.body" = "O CS2 Metal baixa a versão Linux do jogo pela Steam e a roda no seu Mac, desenhando cada quadro com Metal. Sua conta e sua biblioteca continuam suas: o jogo conversa com a Steam para macOS, como qualquer outro jogo.";
 "welcome.feature.steam" = "O jogo vem direto dos servidores da Steam, nunca de outro lugar";
@@ -50,12 +48,12 @@
 "requirements.continueExisting" = "Usar o jogo instalado";
 
 "install.title" = "Baixando o Counter-Strike 2";
-"install.subtitle" = "A versão Linux do jogo, cerca de 60 GB, dos servidores da Steam. Você pode pausar e voltar depois: o download continua de onde parou.";
+"install.subtitle" = "A versão Linux do jogo, cerca de 70 GB, dos servidores da Steam. Você pode pausar e voltar depois: o download continua de onde parou.";
 "install.note" = "O steamcmd, o próprio downloader da Valve, entra de forma anônima, que é tudo de que o jogo precisa: sua senha nunca é pedida.";
 "install.step.steamcmd" = "Downloader da Steam";
 "install.step.steamcmd.detail" = "steamcmd, da Valve";
 "install.step.game" = "Counter-Strike 2 para Linux";
-"install.step.game.detail" = "Cerca de 60 GB para baixar, 72 GB em disco";
+"install.step.game.detail" = "Cerca de 70 GB para baixar, 72 GB em disco";
 "install.step.runtime" = "Runtime do jogo";
 "install.step.runtime.detail" = "Duas bibliotecas do Steam Linux Runtime, da Valve";
 "install.step.prepare" = "Preparando o primeiro início";
@@ -76,7 +74,6 @@
 "install.resume" = "Continuar";
 "install.paused" = "Pausado. Continue quando quiser.";
 
-"ready.kicker" = "TUDO PRONTO";
 "ready.title" = "Pronto para jogar";
 "ready.body" = "O Counter-Strike 2 (build %@) está instalado. O primeiro início mostra uma tela preta por alguns minutos enquanto os shaders do jogo são compilados para Metal, só uma vez.";
 "ready.steam" = "Adicionar à minha biblioteca da Steam";
@@ -85,16 +82,12 @@
 "ready.play" = "Jogar agora";
 "ready.later" = "Depois";
 
-"home.kicker" = "PRONTO PARA JOGAR";
 "home.build" = "Build %@";
-"home.online" = "Online";
 "home.offline" = "Offline";
 "home.play" = "Jogar";
 "home.playIn" = "Iniciando em %ld…";
-"home.onlineNote" = "Online por sua conta e risco: a Valve não oferece suporte ao CS2 Metal. Escolha offline nos Ajustes para jogar só contra bots.";
 "home.offlineNote" = "Offline: só bots e servidores da comunidade sem o Valve Anti-Cheat.";
-"home.status" = "STATUS";
-"home.status.game" = "Jogo";
+"home.status.launcher" = "Launcher (CS2 Metal)";
 "home.status.steamMissing" = "Não instalada";
 "home.status.steamSignIn" = "Entre na sua conta";
 "home.status.steamRunning" = "Aberta";
@@ -104,7 +97,7 @@
 "home.library" = "Biblioteca da Steam";
 "home.library.added" = "O jogo está na sua biblioteca da Steam.";
 "home.library.detail" = "Inicie o jogo pela Steam também.";
-"home.library.add" = "Adicionar";
+"home.library.add" = "Criar atalho";
 "home.logs" = "Logs";
 "home.dataFolder" = "Pasta do jogo";
 "home.help" = "Ajuda";

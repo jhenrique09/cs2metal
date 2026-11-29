@@ -6,30 +6,40 @@ struct RootView: View {
 
     var body: some View {
         @Bindable var model = model
-        ZStack(alignment: .top) {
-            MetalBackground()
-            VStack(spacing: 0) {
-                TopBar()
-                Group {
-                    switch model.screen {
-                    case .placement: PlacementView()
-                    case .setup: SetupView()
-                    case .home: HomeView()
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.opacity)
+        Group {
+            switch model.screen {
+            case .placement: PlacementView()
+            case .setup: SetupView()
+            case .home: HomeView()
             }
+        }
+        .frame(width: Theme.window(for: model.screen).width, height: Theme.window(for: model.screen).height)
+        .background(.background)
+        .overlay(alignment: .top) {
             if let notice = model.notice {
                 NoticeBanner(notice: notice)
-                    .padding(.top, 54)
+                    .padding(.top, 12)
+                    .padding(.horizontal, 20)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: model.screen)
-        .animation(.spring(duration: 0.35), value: model.notice)
-        .preferredColorScheme(.dark)
-        .tint(Theme.amber)
+        .animation(.easeInOut(duration: 0.2), value: model.screen)
+        .animation(.easeInOut(duration: 0.25), value: model.notice)
+        .toolbar {
+            if model.screen == .setup {
+                ToolbarItem(placement: .primaryAction) { LanguageMenu() }
+            }
+            if model.screen == .home {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        model.showSettings = true
+                    } label: {
+                        Label(L("settings.title"), systemImage: "gearshape")
+                    }
+                    .help(L("settings.title"))
+                }
+            }
+        }
         .sheet(isPresented: $model.showSettings) { SettingsView().environment(model) }
         .sheet(isPresented: $model.showOnlineRisk) { OnlineRiskView().environment(model) }
         .onAppear { model.start() }
@@ -38,58 +48,20 @@ struct RootView: View {
     }
 }
 
-/// The strip under the window's buttons: the wordmark, and on the home screen
-/// the settings.
-struct TopBar: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Wordmark()
-            Spacer()
-            if model.screen == .setup {
-                LanguageMenu()
-            }
-            if model.screen == .home {
-                Button {
-                    model.showSettings = true
-                } label: {
-                    Image(systemName: "gearshape.fill").font(.system(size: 15))
-                }
-                .buttonStyle(GhostButtonStyle())
-                .help(L("settings.title"))
-                .keyboardShortcut(",", modifiers: .command)
-            }
-        }
-        .padding(.leading, 84)
-        .padding(.trailing, 22)
-        .frame(height: 52)
-    }
-}
-
 struct LanguageMenu: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         Menu {
-            ForEach(AppLanguage.allCases, id: \.self) { language in
-                Button {
-                    model.setLanguage(language)
-                } label: {
-                    if model.prefs.language == language { Label(language.nativeName, systemImage: "checkmark") }
-                    else { Text(language.nativeName) }
-                }
+            Picker(L("settings.language"), selection: Binding(get: { model.prefs.language }, set: { model.setLanguage($0) })) {
+                ForEach(AppLanguage.allCases, id: \.self) { Text($0.nativeName).tag($0) }
             }
+            .pickerStyle(.inline)
+            .labelsHidden()
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "globe")
-                Text(Localizer.shared.language == .portuguese ? "Português" : "English")
-            }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(Theme.secondary)
+            Label(Localizer.shared.language == .portuguese ? "Português" : "English", systemImage: "globe")
+                .labelStyle(.titleAndIcon)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
         .fixedSize()
     }
 }
@@ -99,33 +71,32 @@ struct NoticeBanner: View {
     var notice: Notice
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon).font(.system(size: 16, weight: .semibold)).foregroundStyle(tint)
-                .padding(.top, 1)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(notice.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: icon).foregroundStyle(tint)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice.title).fontWeight(.semibold)
                 if let message = notice.message {
-                    Text(message).font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                    Text(message).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
             }
             Spacer(minLength: 8)
             if let log = notice.log {
-                Button(L("notice.showLog")) { model.open(log) }.buttonStyle(SecondaryButtonStyle())
+                Button(L("notice.showLog")) { model.open(log) }
             }
             Button {
                 model.notice = nil
             } label: {
-                Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
+                Image(systemName: "xmark")
             }
-            .buttonStyle(GhostButtonStyle())
+            .buttonStyle(.borderless)
+            .help(L("common.close"))
         }
-        .padding(14)
-        .frame(maxWidth: 640)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.ultraThinMaterial))
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(tint.opacity(0.10)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.35)))
-        .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+        .padding(12)
+        .frame(maxWidth: 620)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.separator))
+        .shadow(color: .black.opacity(0.15), radius: 10, y: 4)
         .task(id: notice.id) {
             guard notice.kind != .error else { return }
             try? await Task.sleep(for: .seconds(8))
@@ -143,7 +114,7 @@ struct NoticeBanner: View {
 
     private var tint: Color {
         switch notice.kind {
-        case .info: return Theme.amber
+        case .info: return .accentColor
         case .success: return Theme.success
         case .error: return Theme.failure
         }
@@ -157,20 +128,17 @@ struct PlacementView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        VStack(spacing: 22) {
+        VStack(spacing: 16) {
             Spacer()
-            ZStack {
-                Image(nsImage: Artwork.iconImage(size: 128)).resizable().frame(width: 128, height: 128)
-                Image(systemName: "arrow.down.right.circle.fill")
-                    .font(.system(size: 36)).foregroundStyle(Theme.amber)
-                    .background(Circle().fill(Theme.ink).padding(4))
-                    .offset(x: 50, y: 48)
-            }
-            Text(L("placement.title")).font(Theme.title(28)).foregroundStyle(Theme.text)
-            Text(L("placement.body")).font(.system(size: 14)).foregroundStyle(Theme.secondary)
-                .multilineTextAlignment(.center).frame(maxWidth: 520)
+            Image(nsImage: Artwork.iconImage(size: 256)).resizable().frame(width: 112, height: 112)
+            Text(L("placement.title")).font(.title2.weight(.semibold))
+            Text(L("placement.body")).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).frame(maxWidth: 460)
             Button(L("placement.move")) { model.moveToApplications() }
-                .buttonStyle(PrimaryButtonStyle(large: true))
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                .padding(.top, 6)
             Spacer()
         }
         .padding(40)

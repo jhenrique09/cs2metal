@@ -17,7 +17,10 @@ enum Snapshots {
                 defer { defaults.removePersistentDomain(forName: suite) }
                 let prefs = Preferences(defaults: defaults)
                 prefs.language = language
-                prefs.home = URL(fileURLWithPath: "/Users/user/cs2-metal")
+                // A neutral path, unless CS2METAL_HOME names a tree to show
+                // (one with the game's icon, say).
+                prefs.home = ProcessInfo.processInfo.environment["CS2METAL_HOME"].map { _ in Layout.defaultHome() }
+                    ?? URL(fileURLWithPath: "/Users/user/cs2-metal")
                 let model = AppModel(prefs: prefs, arguments: ["CS2Metal"])
                 Localizer.shared.setLanguage(language)
                 model.isSnapshot = true
@@ -26,7 +29,7 @@ enum Snapshots {
                 switch name {
                 case "settings": view = AnyView(SettingsView().environment(model))
                 case "online-risk": view = AnyView(OnlineRiskView().environment(model))
-                default: view = AnyView(RootView().environment(model).frame(width: 960, height: 620))
+                default: view = AnyView(RootView().environment(model))
                 }
                 write(view, to: directory.appendingPathComponent("\(language.rawValue)-\(name).png"))
             }

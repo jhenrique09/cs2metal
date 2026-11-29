@@ -39,40 +39,31 @@ func background(scale: CGFloat) -> Data? {
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
     context.scaleBy(x: scale, y: scale)
-    Artwork.drawMetal(in: context, rect: CGRect(x: 0, y: 0, width: 640, height: 400))
-    let glow = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
-                          colors: [CGColor(srgbRed: 1, green: 0.55, blue: 0.16, alpha: 0.22),
-                                   CGColor(srgbRed: 1, green: 0.55, blue: 0.16, alpha: 0)] as CFArray, locations: [0, 1])!
-    context.drawRadialGradient(glow, startCenter: CGPoint(x: 160, y: 210), startRadius: 0,
-                               endCenter: CGPoint(x: 160, y: 210), endRadius: 260, options: [])
-    // The arrow.
-    context.setStrokeColor(Artwork.amber)
-    context.setLineWidth(5)
+    // A plain light ground, as Finder's own windows have, so that the icons'
+    // names read as they do everywhere else.
+    context.setFillColor(CGColor(srgbRed: 0.965, green: 0.965, blue: 0.97, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 640, height: 400))
+    // The arrow, between where the two icons sit.
+    context.setStrokeColor(CGColor(srgbRed: 0.62, green: 0.62, blue: 0.65, alpha: 1))
+    context.setLineWidth(3)
     context.setLineCap(.round)
     context.setLineJoin(.round)
-    context.move(to: CGPoint(x: 262, y: 210))
-    context.addLine(to: CGPoint(x: 378, y: 210))
-    context.move(to: CGPoint(x: 360, y: 228))
-    context.addLine(to: CGPoint(x: 380, y: 210))
-    context.addLine(to: CGPoint(x: 360, y: 192))
+    context.move(to: CGPoint(x: 280, y: 210))
+    context.addLine(to: CGPoint(x: 360, y: 210))
+    context.move(to: CGPoint(x: 348, y: 222))
+    context.addLine(to: CGPoint(x: 361, y: 210))
+    context.addLine(to: CGPoint(x: 348, y: 198))
     context.strokePath()
-    // The words, drawn through AppKit in a flipped-free context.
     let ns = NSGraphicsContext(cgContext: context, flipped: false)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = ns
     let style = NSMutableParagraphStyle()
     style.alignment = .center
-    let title: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 20, weight: .heavy), .foregroundColor: NSColor.white, .paragraphStyle: style,
-        .kern: 1.5,
-    ]
     let note: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor(white: 1, alpha: 0.6),
-        .paragraphStyle: style,
+        .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor(white: 0.45, alpha: 1), .paragraphStyle: style,
     ]
-    NSAttributedString(string: "CS2 METAL", attributes: title).draw(in: CGRect(x: 0, y: 330, width: 640, height: 30))
     NSAttributedString(string: "Drag CS2 Metal to Applications  ·  Arraste o CS2 Metal para Aplicativos",
-                       attributes: note).draw(in: CGRect(x: 0, y: 62, width: 640, height: 20))
+                       attributes: note).draw(in: CGRect(x: 0, y: 64, width: 640, height: 20))
     NSGraphicsContext.restoreGraphicsState()
     guard let image = context.makeImage() else { return nil }
     let rep = NSBitmapImageRep(cgImage: image)

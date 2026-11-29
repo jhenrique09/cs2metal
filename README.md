@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.svg" width="100%" alt="cs2metal: the native Linux build of Counter-Strike 2, on Apple silicon Macs. No Wine, no virtual machine, no modified game file.">
+  <img src="docs/images/banner.svg" width="100%" alt="CS2 Metal: the native Linux build of Counter-Strike 2, on Apple silicon Macs. No Wine, no virtual machine, no modified game file.">
 </p>
 
 <p align="center">

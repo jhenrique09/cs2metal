@@ -93,6 +93,15 @@ notarized; the hosts then need the entitlements in
 library validation off for Valve's client library and overlay, DYLD
 environment variables for the overlay, and the microphone.
 
+## Look
+
+The app uses the system's own controls, colours, and appearance (light or
+dark), in standard forms and a standard window. Its icon is its own, drawn in
+code (`Artwork.swift`): a crosshair on a graphite tile. The game's icon appears
+in the app only once the game is installed, read from the player's own copy
+(`game/csgo/resource/game-icon.bmp`, the file the Steam shortcut uses): Valve's
+artwork is never carried in the app, the disk image, or the repository.
+
 ## Languages
 
 English is the default and the fallback; Portuguese (Brazil) is complete. The
