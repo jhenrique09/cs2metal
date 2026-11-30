@@ -41,12 +41,19 @@ not be initialized, which the first client boot showed.
 | `vkGetInstanceProcAddr`, `vkGetDeviceProcAddr` | Answer with bridged entries, and with themselves |
 | `vkCmdBindDescriptorSets` | The renderer binds ranges of sets with `VK_NULL_HANDLE` among them, which the Linux drivers skip. MoltenVK reads through the null pointer when it encodes the command at submission, and the submitting thread never returns. Each run of sets that are not null is bound by a call of its own. Dynamic offsets go to the first run; a binding that had both several runs and dynamic offsets would need the set layouts to split them, and is named once if it happens |
 
+| `vkCreateSwapchainKHR`, `vkGetSwapchainImagesKHR`, `vkDestroySwapchainKHR` | The swapchains and their images are kept with their extents, for the calls below. Under the trace, so are the views of those images (`vkCreateImageView`, `vkDestroyImageView`) |
+| `vkCmdBlitImage` | A single-region blit into a swapchain image is the game putting its picture on the screen: when the resolution its settings name is smaller than its full screen window, it blits the picture over the whole image with the nearest filter. The filter is kept when the picture grows by the same whole number across and down, and becomes linear at any other ratio, where nearest repeats some rows and columns and not others and text loses its shape (issue #5: 1920x1080 over 2560x1440). Where the blit lands is watched as below |
+| `vkCmdCopyImage`, `vkCmdResolveImage` | Passed on unchanged, and watched, as blits into swapchain images are, for where the picture lands. When it is as tall as the window, the game writes it 1:1 rather than blitting it, with multisampling on by resolving it straight into the swapchain image, so a 4:3 picture sits in the left of the image with black beside it, while the game maps the pointer over the whole window (issue #4; on Linux too, Valve's csgo-osx-linux#3817). For such a picture the Metal layer's `contentsRect` shows that part of the image alone, which Core Animation stretches over the window with the filter the same rule chooses; for a picture over the whole image it shows the whole image. The layer is changed only when that changes, in an explicit Core Animation transaction without animation. Under the trace, `vkCmdBeginRendering` into a swapchain image is named with its render area |
+
 Allocation callbacks are guest code too. The adjusted calls do not pass them on,
 so the loader uses its own allocator for its objects. The others pass them through
 unchanged; MoltenVK does not call them.
 
 `CS2METAL_VULKAN_TRACE=1` logs the instance and device extensions the renderer
-requests, the measurement Q-7 asks for. It also counts the swapchain's calls, and
+requests, the measurement Q-7 asks for. It also names each swapchain the game
+makes (extent, format, present mode, the structures chained to the request, and
+the window and Metal layer it presents into) and each kind of blit with what
+`vkCmdBlitImage` made of it, counts the swapchain's calls, and
 every ten seconds reports the pacing of presents: how many, the median interval,
 the 99th percentile, the longest, and how many took more than twice the median.
 A present more than 250 ms after the one before is named on its own, with the time

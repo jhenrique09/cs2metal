@@ -238,6 +238,16 @@ fn note_event(source: &'static str, kind: u32) {
 /// The window the game made, for the trace's state lines.
 static WINDOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// The window the game made, 0 before it makes one.
+pub(crate) fn game_window() -> u64 {
+    WINDOW.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The host SDL function of that name, 0 if the host library lacks it.
+pub(crate) fn host_function(name: &str) -> usize {
+    real(name)
+}
+
 /// A host function of no arguments or of the game's window, called for the
 /// trace; 0 if the host library lacks it.
 fn window_state(name: &str, window: Option<u64>) -> u64 {
@@ -1592,9 +1602,36 @@ macro_rules! fitted {
             let f = unsafe { std::mem::transmute::<usize, extern "C" fn(u64, u64, u64) -> u64>(f) };
             let result = f(window, b, c);
             fit_screen(window);
+            if tracing() {
+                trace_window_change($name, window, b, c, result);
+            }
             result
         }
     };
+}
+
+/// The trace's line for a call that may change the window: its arguments, the
+/// mode asked for by `SDL_SetWindowFullscreenMode`, and the window after it.
+fn trace_window_change(name: &str, window: u64, b: u64, c: u64, result: u64) {
+    let mode = if name == "SDL_SetWindowFullscreenMode" && b != 0 {
+        // SAFETY: an SDL_DisplayMode: display and format, then width and
+        // height as 32-bit integers at 8 and 12.
+        let (w, h) = unsafe {
+            (
+                std::ptr::read_unaligned((b + 8) as *const i32),
+                std::ptr::read_unaligned((b + 12) as *const i32),
+            )
+        };
+        format!(" mode {w}x{h}")
+    } else {
+        String::new()
+    };
+    eprintln!(
+        "cs2metal: {name}({window:#x}, {b:#x}, {c:#x}) returned {:#x}{mode}; {}, flags {:#x}",
+        result & 0xff,
+        crate::present::window_line(),
+        window_state("SDL_GetWindowFlags", Some(window)),
+    );
 }
 
 fitted!(fitted_set_size, "SDL_SetWindowSize");
@@ -1715,6 +1752,26 @@ extern "C" fn create_window_with_properties(props: u32) -> u64 {
     }
     fit_screen(window);
     commit_layers();
+    if tracing() {
+        let number = real("SDL_GetNumberProperty");
+        let asked = |key: &CStr| {
+            if number == 0 {
+                return 0;
+            }
+            // SAFETY: the host library's SDL_GetNumberProperty.
+            let f = unsafe {
+                std::mem::transmute::<usize, extern "C" fn(u32, *const c_char, i64) -> i64>(number)
+            };
+            f(props, key.as_ptr(), 0)
+        };
+        eprintln!(
+            "cs2metal: SDL_CreateWindowWithProperties asked {}x{} and made {window:#x}: {}, flags {:#x}",
+            asked(c"SDL.window.create.width"),
+            asked(c"SDL.window.create.height"),
+            crate::present::window_line(),
+            window_state("SDL_GetWindowFlags", Some(window)),
+        );
+    }
     window
 }
 

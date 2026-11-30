@@ -265,7 +265,7 @@ reports goes to standard error, which `run.sh` writes to the session's log.
 | `CS2METAL_TRACE=1` | Every system call the guest makes |
 | `CS2METAL_FUTEX_TRACE=<seconds>` | At that period: waits parked for two seconds or more, and the most woken words |
 | `CS2METAL_STACKS=<seconds>` | At that period: where every guest thread is, with its registers |
-| `CS2METAL_SDL_TRACE=1` | The events the game takes, its input and audio calls, the guest code that made them, and each event pump or event read of 3 ms or more with what took the time ([SDL bridge](SDL_BRIDGE.md)) |
+| `CS2METAL_SDL_TRACE=1` | The events the game takes, its input and audio calls, the window's size and flags as it is made and after each call that may change it, the guest code that made them, and each event pump or event read of 3 ms or more with what took the time ([SDL bridge](SDL_BRIDGE.md)) |
 | `CS2METAL_VULKAN_TRACE=1` | Counts of Vulkan calls, the pacing of presents every ten seconds, and each gap of a quarter second or more ([Vulkan bridge](VULKAN_BRIDGE.md)) |
 | `CS2METAL_SHADER_TRACE=1` | MoltenVK's own timings of each step of making a pipeline, of encoding command buffers, and of the GPU, every 3000 frames ([Vulkan bridge](VULKAN_BRIDGE.md)) |
 | `CS2METAL_THREAD_TRACE=1` | Every ten seconds, the process's busiest threads by name with their share of one processor, the rest summed, and the processors busy in all. The process reads its own threads' processor time from the kernel, so nothing is stopped and nothing looks in from outside: it can stay on through a whole match. The game names its threads with `prctl(PR_SET_NAME)`, which the host applies to the macOS thread whether the trace is on or not, so a `sample` of the process shows the same names |

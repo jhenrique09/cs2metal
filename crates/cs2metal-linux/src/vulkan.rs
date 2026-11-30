@@ -18,6 +18,7 @@ use std::ffi::{CStr, CString, c_char};
 use std::sync::Mutex;
 
 use crate::bridge::Bridge;
+use crate::present;
 
 /// The private system call the shim makes.
 pub(crate) const BIND_VULKAN: u64 = 0x4353_0003;
@@ -131,7 +132,16 @@ fn wrapper(name: &[u8]) -> Option<u64> {
         b"vkEndCommandBuffer" if crate::record::enabled() => end_command_buffer as *const (),
         b"vkResetCommandBuffer" if crate::record::enabled() => reset_command_buffer as *const (),
         b"vkFreeCommandBuffers" if crate::record::enabled() => free_command_buffers as *const (),
-        b"vkCreateSwapchainKHR" if tracing() => create_swapchain as *const (),
+        b"vkCreateSwapchainKHR" => create_swapchain as *const (),
+        b"vkGetSwapchainImagesKHR" => get_swapchain_images as *const (),
+        b"vkDestroySwapchainKHR" => destroy_swapchain as *const (),
+        b"vkCmdBlitImage" => blit_image as *const (),
+        b"vkCmdCopyImage" => copy_image as *const (),
+        b"vkCmdResolveImage" => resolve_image as *const (),
+        b"vkCreateImageView" if tracing() => create_image_view as *const (),
+        b"vkDestroyImageView" if tracing() => destroy_image_view as *const (),
+        b"vkCmdBeginRendering" if tracing() => begin_rendering as *const (),
+        b"vkCmdBeginRenderingKHR" if tracing() => begin_rendering_khr as *const (),
         b"vkAcquireNextImageKHR" if tracing() => acquire_next_image as *const (),
         b"vkQueuePresentKHR" if tracing() => queue_present as *const (),
         _ => return None,
@@ -151,6 +161,11 @@ fn guest_function(name: &CStr, host: u64) -> u64 {
     }
     let real = match name.to_bytes() {
         b"vkCmdBindDescriptorSets" => Some(&BIND_DESCRIPTOR_SETS),
+        b"vkCmdBlitImage" => Some(&BLIT_IMAGE),
+        b"vkCmdCopyImage" => Some(&COPY_IMAGE),
+        b"vkCmdResolveImage" => Some(&RESOLVE_IMAGE),
+        b"vkCmdBeginRendering" => Some(&BEGIN_RENDERING),
+        b"vkCmdBeginRenderingKHR" => Some(&BEGIN_RENDERING_KHR),
         b"vkBeginCommandBuffer" => Some(&BEGIN_COMMAND_BUFFER),
         b"vkEndCommandBuffer" => Some(&END_COMMAND_BUFFER),
         b"vkResetCommandBuffer" => Some(&RESET_COMMAND_BUFFER),
@@ -675,6 +690,197 @@ extern "C" fn enumerate_device_extensions(
 /// The loader's `vkCmdBindDescriptorSets`, recorded when the guest asks for it.
 static BIND_DESCRIPTOR_SETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// The loader's `vkCmdBlitImage`, behind [`blit_image`].
+static BLIT_IMAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The swapchains the game made: each one's handle, extent, and images.
+/// A swapchain's handle, extent, and images.
+type Swapchain = (u64, (u32, u32), Vec<u64>);
+
+static SWAPCHAINS: Mutex<Vec<Swapchain>> = Mutex::new(Vec::new());
+
+/// The extent of the swapchain `image` belongs to, if it is a swapchain image.
+fn swapchain_extent(image: u64) -> Option<(u32, u32)> {
+    let swapchains = SWAPCHAINS.lock().ok()?;
+    swapchains
+        .iter()
+        .find(|(_, _, images)| images.contains(&image))
+        .map(|&(_, extent, _)| extent)
+}
+
+/// Bytes of a `VkImageBlit`: source offsets (two of x, y, z) at 16, the
+/// destination's at 56.
+const IMAGE_BLIT: usize = 80;
+
+/// The corners of a blit's rectangle whose offsets start at `at` in `region`.
+fn corners(region: &[u8; IMAGE_BLIT], at: usize) -> present::Corners {
+    let word =
+        |o: usize| i32::from_ne_bytes([region[o], region[o + 1], region[o + 2], region[o + 3]]);
+    [word(at), word(at + 4), word(at + 12), word(at + 16)]
+}
+
+/// `vkCmdBlitImage`. A single-region blit into a swapchain image is the game
+/// putting its picture on the screen: [`present::blit_filter`] may change its
+/// filter, and [`present::show`] learns where it lands. Traced: each new pair
+/// of rectangles with its filter, once.
+extern "C" fn blit_image(
+    command_buffer: u64,
+    source: u64,
+    source_layout: u32,
+    destination: u64,
+    destination_layout: u32,
+    count: u32,
+    regions: *const u8,
+    filter: u32,
+) {
+    let mut copy = [0u8; IMAGE_BLIT];
+    let mut filter = filter;
+    if count == 1 && !regions.is_null() {
+        // SAFETY: the guest passes one VkImageBlit.
+        unsafe { std::ptr::copy_nonoverlapping(regions, copy.as_mut_ptr(), IMAGE_BLIT) };
+        let (from, to) = (corners(&copy, 16), corners(&copy, 56));
+        let extent = swapchain_extent(destination);
+        let chosen = extent.and_then(|_| present::blit_filter(from, to, filter));
+        if tracing() {
+            trace_blit(from, to, filter, chosen);
+        }
+        if let Some(extent) = extent {
+            present::show(to, extent);
+        }
+        if let Some(chosen) = chosen {
+            filter = chosen;
+        }
+    }
+    let real = BLIT_IMAGE.load(std::sync::atomic::Ordering::Acquire);
+    if real == 0 {
+        return;
+    }
+    // SAFETY: the loader's vkCmdBlitImage.
+    let real = unsafe {
+        std::mem::transmute::<usize, extern "C" fn(u64, u64, u32, u64, u32, u32, *const u8, u32)>(
+            real as usize,
+        )
+    };
+    real(
+        command_buffer,
+        source,
+        source_layout,
+        destination,
+        destination_layout,
+        count,
+        regions,
+        filter,
+    );
+}
+
+/// The loader's `vkCmdCopyImage` and `vkCmdResolveImage`, behind
+/// [`copy_image`] and [`resolve_image`].
+static COPY_IMAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RESOLVE_IMAGE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Bytes of a `VkImageCopy` or a `VkImageResolve`, which share a layout:
+/// destination offset (x, y) at 44, extent (width, height) at 56.
+const IMAGE_COPY: usize = 68;
+
+/// Where a copy or a resolve of one region lands in a swapchain image: passed
+/// to [`present::show`]. Traced: each kind once.
+fn note_written(destination: u64, count: u32, regions: *const u8) {
+    if regions.is_null() || count == 0 {
+        return;
+    }
+    let mut region = [0u8; IMAGE_COPY];
+    // SAFETY: the guest passes at least one region of IMAGE_COPY bytes.
+    unsafe { std::ptr::copy_nonoverlapping(regions, region.as_mut_ptr(), IMAGE_COPY) };
+    let word =
+        |o: usize| i32::from_ne_bytes([region[o], region[o + 1], region[o + 2], region[o + 3]]);
+    let (x, y, w, h) = (word(44), word(48), word(56), word(60));
+    let extent = swapchain_extent(destination);
+    if tracing() {
+        trace_copy(destination, [x, y, w, h], count);
+    }
+    if let (Some(extent), 1) = (extent, count) {
+        present::show([x, y, x + w, y + h], extent);
+    }
+}
+
+type CopyOrResolve = extern "C" fn(u64, u64, u32, u64, u32, u32, *const u8);
+
+/// The loader's function behind `real`, if the guest asked for it.
+fn forward(real: &std::sync::atomic::AtomicU64) -> Option<CopyOrResolve> {
+    let real = real.load(std::sync::atomic::Ordering::Acquire);
+    // SAFETY: the loader's vkCmdCopyImage or vkCmdResolveImage, stored when
+    // the guest asked for it.
+    (real != 0).then(|| unsafe { std::mem::transmute::<usize, CopyOrResolve>(real as usize) })
+}
+
+/// `vkCmdCopyImage`: see [`note_written`].
+extern "C" fn copy_image(
+    command_buffer: u64,
+    source: u64,
+    source_layout: u32,
+    destination: u64,
+    destination_layout: u32,
+    count: u32,
+    regions: *const u8,
+) {
+    note_written(destination, count, regions);
+    if let Some(real) = forward(&COPY_IMAGE) {
+        real(
+            command_buffer,
+            source,
+            source_layout,
+            destination,
+            destination_layout,
+            count,
+            regions,
+        );
+    }
+}
+
+/// `vkCmdResolveImage`: see [`note_written`]. With multisampling on, a picture
+/// as tall as the window is resolved 1:1 straight into the swapchain image
+/// (issue #4), where nothing can stretch it.
+extern "C" fn resolve_image(
+    command_buffer: u64,
+    source: u64,
+    source_layout: u32,
+    destination: u64,
+    destination_layout: u32,
+    count: u32,
+    regions: *const u8,
+) {
+    note_written(destination, count, regions);
+    if let Some(real) = forward(&RESOLVE_IMAGE) {
+        real(
+            command_buffer,
+            source,
+            source_layout,
+            destination,
+            destination_layout,
+            count,
+            regions,
+        );
+    }
+}
+
+/// The trace's line for a copy or a resolve, once for each kind: where it
+/// lands and how large it is, and whether into a swapchain image.
+fn trace_copy(destination: u64, at: [i32; 4], count: u32) {
+    static SEEN: Mutex<Vec<([i32; 4], bool)>> = Mutex::new(Vec::new());
+    let swapchain = swapchain_extent(destination);
+    let Ok(mut seen) = SEEN.lock() else {
+        return;
+    };
+    if seen.contains(&(at, swapchain.is_some())) || seen.len() >= 64 {
+        return;
+    }
+    seen.push((at, swapchain.is_some()));
+    eprintln!(
+        "cs2metal: copy or resolve to ({},{}) {}x{} regions {count}, swapchain {swapchain:?}",
+        at[0], at[1], at[2], at[3]
+    );
+}
+
 type BindDescriptorSets = extern "C" fn(u64, u32, u64, u32, u32, *const u64, u32, *const u32);
 
 /// The runs of consecutive sets that are not null, as (first index, length).
@@ -788,6 +994,28 @@ fn device_function(device: u64, name: &CStr) -> u64 {
     gdpa(device, name.as_ptr())
 }
 
+/// The trace's line for a blit, once for each kind.
+fn trace_blit(from: present::Corners, to: present::Corners, filter: u32, chosen: Option<u32>) {
+    static SEEN: Mutex<Vec<(present::Corners, present::Corners, u32)>> = Mutex::new(Vec::new());
+    let Ok(mut seen) = SEEN.lock() else {
+        return;
+    };
+    if seen.contains(&(from, to, filter)) || seen.len() >= 64 {
+        return;
+    }
+    seen.push((from, to, filter));
+    let became = chosen.map_or(String::new(), |f| format!(", made filter {f}"));
+    let what = if filter == u32::MAX {
+        "vkCmdCopyImage".to_owned()
+    } else {
+        format!("vkCmdBlitImage filter {filter}")
+    };
+    eprintln!(
+        "cs2metal: {what} ({},{})-({},{}) to ({},{})-({},{}){became}",
+        from[0], from[1], from[2], from[3], to[0], to[1], to[2], to[3]
+    );
+}
+
 static DEVICE: Mutex<u64> = Mutex::new(0);
 
 /// Counts calls and results of a traced function, logging the first few and
@@ -813,8 +1041,10 @@ fn count(what: &str, result: i32) {
     }
 }
 
-/// `vkCreateSwapchainKHR`, traced: the extent, format, and present mode.
-extern "C" fn create_swapchain(device: u64, info: u64, allocator: u64, out: u64) -> i32 {
+/// `vkCreateSwapchainKHR`: the swapchain is kept with its extent, for
+/// [`blit_image`]. Traced: the extent, format, present mode, the structures
+/// chained to the request, and the window and layer it presents into.
+extern "C" fn create_swapchain(device: u64, info: u64, _allocator: u64, out: u64) -> i32 {
     if let Ok(mut d) = DEVICE.lock() {
         *d = device;
     }
@@ -826,20 +1056,255 @@ extern "C" fn create_swapchain(device: u64, info: u64, allocator: u64, out: u64)
     // extent 44 and 48, present mode at 88 (after the queue family fields).
     // SAFETY: the guest passes a VkSwapchainCreateInfoKHR.
     let field = |o: u64| unsafe { std::ptr::read_unaligned((info + o) as *const u32) };
-    eprintln!(
-        "cs2metal: vkCreateSwapchainKHR images {} format {} colorspace {} extent {}x{} present mode {}",
-        field(32),
-        field(36),
-        field(40),
-        field(44),
-        field(48),
-        field(88)
-    );
-    // SAFETY: the loader's vkCreateSwapchainKHR.
+    let extent = (field(44), field(48));
+    if tracing() {
+        eprintln!(
+            "cs2metal: vkCreateSwapchainKHR images {} format {} colorspace {} extent {}x{} usage {:#x} present mode {}",
+            field(32),
+            field(36),
+            field(40),
+            extent.0,
+            extent.1,
+            field(56),
+            field(88)
+        );
+        // SAFETY: the guest's chain of structures, each led by its type and next.
+        for (kind, at) in unsafe { chain(field_u64(info, 8)) } {
+            if kind == SWAPCHAIN_PRESENT_SCALING_CREATE_INFO {
+                // SAFETY: that structure: behavior at 16, gravity x and y at 20, 24.
+                let read = |o: u64| unsafe { std::ptr::read_unaligned((at + o) as *const u32) };
+                eprintln!(
+                    "cs2metal: vkCreateSwapchainKHR present scaling {:#x} gravity x {:#x} y {:#x}",
+                    read(16),
+                    read(20),
+                    read(24)
+                );
+            } else {
+                eprintln!("cs2metal: vkCreateSwapchainKHR chains structure type {kind}");
+            }
+        }
+    }
+    // SAFETY: the loader's vkCreateSwapchainKHR. The guest's allocation
+    // callbacks are guest code, and stay behind, as for the other adjusted
+    // calls; vkDestroySwapchainKHR leaves them behind too.
     let f: extern "C" fn(u64, u64, u64, u64) -> i32 = unsafe { std::mem::transmute(f as usize) };
-    let result = f(device, info, allocator, out);
-    count("vkCreateSwapchainKHR", result);
+    let result = f(device, info, 0, out);
+    if result == VK_SUCCESS && out != 0 {
+        // SAFETY: on success the loader wrote the handle there.
+        let handle = unsafe { std::ptr::read_unaligned(out as *const u64) };
+        if let Ok(mut swapchains) = SWAPCHAINS.lock() {
+            swapchains.retain(|&(h, _, _)| h != handle);
+            swapchains.push((handle, extent, Vec::new()));
+        }
+        present::forget();
+    }
+    if tracing() {
+        count("vkCreateSwapchainKHR", result);
+        eprintln!("cs2metal: swapchain made: {}", present::describe());
+    }
     result
+}
+
+/// `vkGetSwapchainImagesKHR`: the images are kept with their swapchain.
+extern "C" fn get_swapchain_images(
+    device: u64,
+    swapchain: u64,
+    count: *mut u32,
+    images: *mut u64,
+) -> i32 {
+    let f = device_function(device, c"vkGetSwapchainImagesKHR");
+    if f == 0 || count.is_null() {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    // SAFETY: the loader's vkGetSwapchainImagesKHR.
+    let f: extern "C" fn(u64, u64, *mut u32, *mut u64) -> i32 =
+        unsafe { std::mem::transmute(f as usize) };
+    let result = f(device, swapchain, count, images);
+    if result >= 0 && !images.is_null() {
+        // SAFETY: the loader filled `*count` handles.
+        let got = unsafe { std::slice::from_raw_parts(images, *count as usize) }.to_vec();
+        if let Ok(mut swapchains) = SWAPCHAINS.lock() {
+            if let Some(entry) = swapchains.iter_mut().find(|(h, _, _)| *h == swapchain) {
+                entry.2 = got;
+            }
+        }
+    }
+    result
+}
+
+/// The views the game made of swapchain images: each view and its image.
+static SWAPCHAIN_VIEWS: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+
+/// The swapchain image `view` shows, if it is a view of one.
+fn swapchain_view_image(view: u64) -> Option<u64> {
+    let views = SWAPCHAIN_VIEWS.lock().ok()?;
+    views
+        .iter()
+        .find(|(v, _)| *v == view)
+        .map(|&(_, image)| image)
+}
+
+/// `vkCreateImageView`: a view of a swapchain image is kept, for
+/// [`begin_rendering`].
+extern "C" fn create_image_view(device: u64, info: u64, _allocator: u64, out: *mut u64) -> i32 {
+    let f = device_function(device, c"vkCreateImageView");
+    if f == 0 || info == 0 || out.is_null() {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    // SAFETY: the loader's vkCreateImageView, without the guest's allocation
+    // callbacks, as for the other adjusted calls.
+    let f: extern "C" fn(u64, u64, u64, *mut u64) -> i32 =
+        unsafe { std::mem::transmute(f as usize) };
+    let result = f(device, info, 0, out);
+    if result == VK_SUCCESS {
+        // SAFETY: VkImageViewCreateInfo holds its image at 24; on success the
+        // loader wrote the view.
+        let (image, view) = unsafe { (field_u64(info, 24), std::ptr::read_unaligned(out)) };
+        if swapchain_extent(image).is_some() {
+            if tracing() {
+                eprintln!("cs2metal: view {view:#x} of swapchain image {image:#x}");
+            }
+            if let Ok(mut views) = SWAPCHAIN_VIEWS.lock() {
+                views.retain(|&(v, _)| v != view);
+                views.push((view, image));
+            }
+        }
+    }
+    result
+}
+
+/// `vkDestroyImageView`: a swapchain image's view is forgotten first.
+extern "C" fn destroy_image_view(device: u64, view: u64, _allocator: u64) {
+    if let Ok(mut views) = SWAPCHAIN_VIEWS.lock() {
+        views.retain(|&(v, _)| v != view);
+    }
+    let f = device_function(device, c"vkDestroyImageView");
+    if f == 0 {
+        return;
+    }
+    // SAFETY: the loader's vkDestroyImageView, without the guest's allocation
+    // callbacks, as the view was made.
+    let f: extern "C" fn(u64, u64, u64) = unsafe { std::mem::transmute(f as usize) };
+    f(device, view, 0);
+}
+
+/// The loader's `vkCmdBeginRendering` and `vkCmdBeginRenderingKHR`.
+static BEGIN_RENDERING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static BEGIN_RENDERING_KHR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The swapchain image a `VkRenderingInfo` draws into, with its render area
+/// (`x, y, width, height`), if it draws into one.
+///
+/// # Safety
+/// `info` is a `VkRenderingInfo`: render area at 20, color attachment count at
+/// 44, the attachments at 48, each 72 bytes with its view at 16.
+unsafe fn rendering_target(info: u64) -> Option<(u64, [i32; 4])> {
+    if info == 0 {
+        return None;
+    }
+    // SAFETY: as the caller vouches.
+    let word = |o: u64| unsafe { std::ptr::read_unaligned((info + o) as *const i32) };
+    // SAFETY: as the caller vouches.
+    let (count, attachments) = (word(44) as u32, unsafe { field_u64(info, 48) });
+    if attachments == 0 {
+        return None;
+    }
+    (0..u64::from(count.min(8)))
+        // SAFETY: each attachment's view, at 16 in its 72 bytes.
+        .map(|i| unsafe { field_u64(attachments + 72 * i, 16) })
+        .find_map(swapchain_view_image)
+        .map(|image| (image, [word(20), word(24), word(28), word(32)]))
+}
+
+fn begin_rendering_with(real: &std::sync::atomic::AtomicU64, command_buffer: u64, info: u64) {
+    // SAFETY: the guest passes a VkRenderingInfo.
+    if let Some((image, area)) = unsafe { rendering_target(info) } {
+        if tracing() {
+            trace_rendering(image, area);
+        }
+    }
+    let real = real.load(std::sync::atomic::Ordering::Acquire);
+    if real == 0 {
+        return;
+    }
+    // SAFETY: the loader's vkCmdBeginRendering(KHR).
+    let real: extern "C" fn(u64, u64) = unsafe { std::mem::transmute(real as usize) };
+    real(command_buffer, info);
+}
+
+/// `vkCmdBeginRendering`: see [`rendering_target`].
+extern "C" fn begin_rendering(command_buffer: u64, info: u64) {
+    begin_rendering_with(&BEGIN_RENDERING, command_buffer, info);
+}
+
+/// `vkCmdBeginRenderingKHR`: see [`rendering_target`].
+extern "C" fn begin_rendering_khr(command_buffer: u64, info: u64) {
+    begin_rendering_with(&BEGIN_RENDERING_KHR, command_buffer, info);
+}
+
+/// The trace's line for a rendering into a swapchain image, once for each area.
+fn trace_rendering(image: u64, area: [i32; 4]) {
+    static SEEN: Mutex<Vec<[i32; 4]>> = Mutex::new(Vec::new());
+    let Ok(mut seen) = SEEN.lock() else {
+        return;
+    };
+    if seen.contains(&area) || seen.len() >= 32 {
+        return;
+    }
+    seen.push(area);
+    eprintln!(
+        "cs2metal: rendering into swapchain image {image:#x}: area ({},{}) {}x{}, image {:?}",
+        area[0],
+        area[1],
+        area[2],
+        area[3],
+        swapchain_extent(image)
+    );
+}
+
+/// `vkDestroySwapchainKHR`: its images are forgotten before the loader frees
+/// them, so that a later image at the same address is not taken for one.
+extern "C" fn destroy_swapchain(device: u64, swapchain: u64, _allocator: u64) {
+    if let Ok(mut swapchains) = SWAPCHAINS.lock() {
+        swapchains.retain(|&(h, _, _)| h != swapchain);
+    }
+    let f = device_function(device, c"vkDestroySwapchainKHR");
+    if f == 0 {
+        return;
+    }
+    // SAFETY: the loader's vkDestroySwapchainKHR, without the guest's
+    // allocation callbacks, as the swapchain was made.
+    let f: extern "C" fn(u64, u64, u64) = unsafe { std::mem::transmute(f as usize) };
+    f(device, swapchain, 0);
+}
+
+/// `VK_STRUCTURE_TYPE_SWAPCHAIN_PRESENT_SCALING_CREATE_INFO_EXT`.
+const SWAPCHAIN_PRESENT_SCALING_CREATE_INFO: u32 = 1_000_275_004;
+
+/// The word at `base + offset`.
+///
+/// # Safety
+/// The caller vouches that eight bytes are readable there.
+unsafe fn field_u64(base: u64, offset: u64) -> u64 {
+    // SAFETY: as the caller vouches.
+    unsafe { std::ptr::read_unaligned((base + offset) as *const u64) }
+}
+
+/// The type and address of each structure in a Vulkan `pNext` chain, at most
+/// sixteen.
+///
+/// # Safety
+/// `next` is null or the first of a chain of Vulkan structures.
+unsafe fn chain(mut next: u64) -> Vec<(u32, u64)> {
+    let mut found = Vec::new();
+    while next != 0 && found.len() < 16 {
+        // SAFETY: each structure starts with its type, then the next pointer.
+        let kind = unsafe { std::ptr::read_unaligned(next as *const u32) };
+        found.push((kind, next));
+        // SAFETY: as above.
+        next = unsafe { field_u64(next, 8) };
+    }
+    found
 }
 
 /// `vkAcquireNextImageKHR`, traced.
