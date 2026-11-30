@@ -173,6 +173,7 @@
 "shortcut.alreadyThere" = "Ele já estava lá.";
 "shortcut.failed" = "Não foi possível adicionar o jogo à Steam";
 "shortcut.steamWouldNotQuit" = "A Steam não fechou. Feche-a pelo menu dela e tente de novo.";
+"shortcut.steamUpdating" = "A Steam está abrindo ou instalando uma atualização. Espere a janela dela aparecer e tente de novo.";
 
 "update.available" = "Versão %@ disponível";
 "update.install" = "Atualizar";

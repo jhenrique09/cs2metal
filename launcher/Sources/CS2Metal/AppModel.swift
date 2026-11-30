@@ -394,12 +394,21 @@ final class AppModel {
     func addToSteam() async {
         shortcutBusy = true
         defer { shortcutBusy = false }
-        let wasRunning = steam.isRunning
+        // A bootstrapper on its own counts: Steam is starting, or installing an
+        // update, and would read the list before this writes it.
+        let wasRunning = !SteamClient.processes().closed
         if wasRunning {
             activity = Activity(title: L("shortcut.quittingSteam"))
-            guard await steam.quit() else {
+            switch await steam.quit() {
+            case .closed:
+                break
+            case .stillRunning:
                 activity = nil
                 notice = Notice(kind: .error, title: L("shortcut.failed"), message: L("shortcut.steamWouldNotQuit"))
+                return
+            case .updating:
+                activity = nil
+                notice = Notice(kind: .error, title: L("shortcut.failed"), message: L("shortcut.steamUpdating"))
                 return
             }
         }
@@ -419,8 +428,8 @@ final class AppModel {
             show(error, title: L("shortcut.failed"))
         }
         if wasRunning {
-            // Give Steam a moment to finish quitting before it opens again.
-            try? await Task.sleep(for: .seconds(2))
+            // quit() returned once neither of Steam's programs ran, so opening
+            // it now starts it afresh.
             steam.open()
         }
         activity = nil

@@ -166,6 +166,28 @@ struct SteamClientTests {
         #expect(SteamClient.connection(log: off) == .signedOut)
         #expect(SteamClient.connection(log: "nothing here") == .unknown)
     }
+
+    @Test func steamsTwoProgramsAreToldApartByTheirPaths() {
+        let client = "~/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/steam_osx"
+        let bootstrapper = "/Applications/Steam.app/Contents/MacOS/steam_osx"
+        let others = [(pid_t(7), "~/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/ipcserver"),
+                      (pid_t(8), "/opt/elsewhere/steam_osx")]
+
+        let closed = SteamClient.processes(others)
+        #expect(closed.closed && !closed.starting)
+
+        let starting = SteamClient.processes(others + [(10, bootstrapper)])
+        #expect(starting == .init(bootstrapper: 10, client: nil))
+        #expect(starting.starting && !starting.closed)
+
+        let running = SteamClient.processes([(11, client)] + others)
+        #expect(running == .init(bootstrapper: nil, client: 11))
+        #expect(!running.starting && !running.closed)
+
+        let both = SteamClient.processes([(10, "~/Applications/Steam.app/Contents/MacOS/steam_osx"), (11, client)])
+        #expect(both == .init(bootstrapper: 10, client: 11))
+        #expect(!both.starting)
+    }
 }
 
 struct VersionTests {
