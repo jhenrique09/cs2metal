@@ -24,7 +24,8 @@ The scripts need the Xcode command line tools, rustup, the Vulkan SDK, and
 Docker, and they build everything on the player's Mac. The app needs none of
 them: everything that is built is built once, by CI, and carried in the app.
 What the app downloads on the player's Mac is what cannot be shipped: the
-game, steamcmd, and two libraries of the Steam Linux Runtime, each from
+game, steamcmd, and the libraries of the Steam Linux Runtime the game needs
+(`tools/runtime-libraries.txt`), each from
 Valve's servers. Of Valve's, the app carries only the game's icon
 ([decision](GAME_ICON_DECISION.md)).
 

@@ -7,7 +7,7 @@ import Foundation
 ///     <home>/            ~/cs2-metal by default, CS2METAL_HOME, or chosen in the app
 ///       data/cs2-linux/              the Linux build of the game, from steamcmd
 ///       data/cs2-linux.overlay/      what the game writes
-///       data/sniper/                 two libraries of the Steam Linux Runtime 3.0
+///       data/sniper/                 libraries of the Steam Linux Runtime 3.0
 ///       data/steamcmd/               Valve's command-line downloader
 ///       data/baselines/cs2-linux.json  the integrity baseline
 ///       data/shims/                  the guest shims, generated before each start

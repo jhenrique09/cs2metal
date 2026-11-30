@@ -56,7 +56,7 @@
 "install.step.game" = "Counter-Strike 2 for Linux";
 "install.step.game.detail" = "About 70 GB to download, 72 GB on disk";
 "install.step.runtime" = "Game runtime";
-"install.step.runtime.detail" = "Two libraries of the Steam Linux Runtime, from Valve";
+"install.step.runtime.detail" = "Libraries of the Steam Linux Runtime, from Valve";
 "install.step.prepare" = "Preparing the first start";
 "install.step.prepare.detail" = "Connects the game to your Mac and records a checksum of every file";
 "install.steamcmd.downloading" = "Downloading steamcmd…";
@@ -67,6 +67,7 @@
 "install.game.committing" = "Putting the files in place…";
 "install.game.build" = "Build %@";
 "install.runtime.downloading" = "Downloading…";
+"repair.runtime" = "Downloading the game runtime…";
 "install.prepare.shims" = "Connecting the game to SDL, Vulkan and Steam on this Mac…";
 "install.prepare.baseline" = "Recording the checksum of every file…";
 "install.bytesOf" = "%@ of %@";
@@ -161,7 +162,7 @@
 "settings.location" = "Game folder";
 "settings.reveal" = "Show in Finder";
 "settings.repair" = "Repair the game";
-"settings.repair.detail" = "Checks every file with Steam and downloads what differs.";
+"settings.repair.detail" = "Checks every file with Steam, and the game runtime, and downloads what is missing or differs.";
 "settings.repair.button" = "Repair";
 "settings.library.again" = "Add again";
 "settings.about" = "CS2 Metal %@ (%@). Free software under the GPL-3.0.";

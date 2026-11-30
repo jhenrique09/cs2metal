@@ -18,8 +18,9 @@
 # 3. steamcmd, Valve's command-line downloader, into ~/cs2-metal/data/steamcmd.
 # 4. The Linux build of the game, with steamcmd, into ~/cs2-metal/data/cs2-linux:
 #    about 60 GB to download, 71 GB on disk.
-# 5. The C++ runtime of the Steam Linux Runtime 3.0 ("sniper"), 305 MB, of which
-#    two libraries are kept, into ~/cs2-metal/data/sniper.
+# 5. The Steam Linux Runtime 3.0 ("sniper"), 305 MB, of which the libraries the
+#    game needs (tools/runtime-libraries.txt, 8 MB) are kept, into
+#    ~/cs2-metal/data/sniper.
 # 6. ./build.sh: the host program, the guest's patched C library, and the shims,
 #    installed to ~/cs2-metal/bin.
 # 7. The integrity baseline: a checksum of every game file, which cs2metal
@@ -125,9 +126,22 @@ else
     echo "   downloaded build $(installed_build)"
 fi
 
-step "5. The C++ runtime (Steam Linux Runtime 3.0)"
+step "5. The game's runtime (Steam Linux Runtime 3.0)"
 libs="$runtime_dir/files/lib/x86_64-linux-gnu"
-if [ -f "$libs/libstdc++.so.6" ] && [ -f "$libs/libgcc_s.so.1" ]; then
+runtime_libraries=()
+while read -r soname; do
+    case "$soname" in '' | '#'*) continue ;; esac
+    runtime_libraries+=("$soname")
+done < tools/runtime-libraries.txt
+# Prints the libraries the runtime lacks: an installation made before one
+# joined the list is downloaded again.
+missing_runtime_libraries() {
+    local soname
+    for soname in "${runtime_libraries[@]}"; do
+        [ -f "$libs/$soname" ] || echo "$soname"
+    done
+}
+if [ -z "$(missing_runtime_libraries)" ]; then
     echo "   already in $runtime_dir"
 else
     mkdir -p "$runtime_dir"
@@ -138,11 +152,15 @@ else
         curl -fL --http1.1 --retry 5 --retry-all-errors -C - -O "$base/$archive"
         curl -fsSL --retry 5 -O "$base/SHA256SUMS"
         grep -F "$archive" SHA256SUMS | shasum -a 256 -c -
-        tar -xzf "$archive" --include '*/x86_64-linux-gnu/libstdc++.so.6*' \
-            --include '*/x86_64-linux-gnu/libgcc_s.so.1'
+        patterns=()
+        for soname in "${runtime_libraries[@]}"; do
+            patterns+=(--include "*/x86_64-linux-gnu/$soname*")
+        done
+        tar -xzf "$archive" "${patterns[@]}"
         rm -f "$archive" SHA256SUMS
     )
-    [ -f "$libs/libstdc++.so.6" ] || fail "the runtime's libraries are not in $libs"
+    missing="$(missing_runtime_libraries | tr '\n' ' ')"
+    [ -z "$missing" ] || fail "the runtime lacks $missing in $libs"
     echo "   downloaded to $runtime_dir"
 fi
 

@@ -213,6 +213,16 @@ State: **done on the development machine on 27 November 2026.** Runtime
 and libgcc_s imports 12 from `libc.so.6`. These are the first real ELF files the
 parser has read. (CONFIRMED)
 
+Correction, 30 November 2026 ([issue 3](https://github.com/jhenrique09/cs2metal/issues/3)):
+the two libraries were not all the game loads from the runtime. The development
+machine's runtime directory held the whole `lib/x86_64-linux-gnu` tree, so the game
+found the rest there; a fresh installation stopped at `libtier0.so`, which links
+against `libuuid.so.1`. The game's own libraries link against 23 more of the
+runtime's (static `NEEDED` closure, matched by the libraries a client boot on the
+development machine mapped from it). `tools/runtime-libraries.txt` lists all 25,
+about 8 MB extracted; `install.sh` and the app extract exactly those, and treat a
+runtime that lacks any of them as not installed.
+
 ### A6. The Vulkan SDK for macOS (owner, S)
 
 Install LunarG's Vulkan SDK from <https://vulkan.lunarg.com/sdk/home>. It provides

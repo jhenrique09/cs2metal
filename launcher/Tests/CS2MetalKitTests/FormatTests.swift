@@ -313,3 +313,48 @@ struct LaunchTests {
         #expect(SystemCheck.placement(of: URL(fileURLWithPath: "/Applications/CS2 Metal.app")) == .installed)
     }
 }
+
+struct SteamRuntimeTests {
+    /// install.sh reads tools/runtime-libraries.txt; the app carries its own copy.
+    @Test func theAppExtractsTheSameLibrariesAsInstallSh() throws {
+        let list = launcherRoot.deletingLastPathComponent().appendingPathComponent("tools/runtime-libraries.txt")
+        let sonames = try String(contentsOf: list, encoding: .utf8)
+            .split(separator: "\n").map(String.init)
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        #expect(sonames == SteamRuntime.libraries)
+    }
+
+    /// libtier0 links against libuuid: a runtime without it stops the game at
+    /// its first library (issue 3).
+    @Test func aRuntimeIsInstalledOnlyWithEveryLibrary() throws {
+        let home = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let layout = Layout(home: home)
+        let runtime = SteamRuntime(layout: layout)
+        let libs = layout.runtimeLibraries
+        try FileManager.default.createDirectory(at: libs, withIntermediateDirectories: true)
+        for soname in ["libstdc++.so.6", "libgcc_s.so.1"] {
+            try Data().write(to: libs.appendingPathComponent(soname))
+        }
+        #expect(!runtime.isInstalled)
+        #expect(runtime.missingLibraries.contains("libuuid.so.1"))
+
+        for soname in SteamRuntime.libraries where soname != "libuuid.so.1" {
+            try? Data().write(to: libs.appendingPathComponent(soname))
+        }
+        // A link whose file was not extracted is no library.
+        try FileManager.default.createSymbolicLink(atPath: libs.appendingPathComponent("libuuid.so.1").path,
+                                                   withDestinationPath: "libuuid.so.1.3.0")
+        #expect(runtime.missingLibraries == ["libuuid.so.1"])
+        try Data().write(to: libs.appendingPathComponent("libuuid.so.1.3.0"))
+        #expect(runtime.isInstalled)
+        #expect(Installation(layout: layout).runtime)
+    }
+
+    @Test func tarIncludesEachLibraryAndTheFileItsLinkNames() {
+        let patterns = SteamRuntime.extractPatterns
+        #expect(patterns.count == SteamRuntime.libraries.count * 2)
+        #expect(patterns.contains("*/x86_64-linux-gnu/libuuid.so.1*"))
+        #expect(patterns.contains("*/x86_64-linux-gnu/libstdc++.so.6*"))
+    }
+}

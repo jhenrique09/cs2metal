@@ -1,0 +1,31 @@
+# The libraries of the Steam Linux Runtime 3.0 ("sniper") that the game loads
+# and that neither its own directory nor the rebuilt glibc provides: the C++
+# runtime, and what the game's libtier0, libfontconfig, libfreetype, libpango,
+# libavcodec, and libavutil link against, with their own dependencies.
+# One soname per line. install.sh and the app (launcher/.../Runtime.swift,
+# checked against this file by its tests) extract exactly these.
+libstdc++.so.6
+libgcc_s.so.1
+libX11.so.6
+libXau.so.6
+libXdmcp.so.6
+libXext.so.6
+libbsd.so.0
+libbz2.so.1.0
+libdatrie.so.1
+libdrm.so.2
+libexpat.so.1
+libffi.so.7
+libfribidi.so.0
+libglib-2.0.so.0
+libgobject-2.0.so.0
+libgraphite2.so.3
+libharfbuzz.so.0
+libmd.so.0
+libpcre.so.3
+libthai.so.0
+libuuid.so.1
+libva.so.2
+libvdpau.so.1
+libxcb.so.1
+libz.so.1

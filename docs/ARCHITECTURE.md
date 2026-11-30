@@ -27,7 +27,8 @@ them, nothing targets them).
 ```
 ┌ CS2 Linux build: ELF x86-64, byte-identical on disk ─────────────────────┐
 │ cs2 · libtier0 · libengine2 · libclient · librendersystemvulkan · ...    │
-│ + guest runtime: Linux libstdc++ and libgcc_s (owner-supplied)           │
+│ + guest runtime: libstdc++, libgcc_s, and the libraries the game links   │
+│   against, from the Steam Linux Runtime (owner-supplied)                 │
 │ + guest C library: glibc 2.31 and its ld.so, rebuilt with one system     │
 │   call slot (built by the project from source)                           │
 ├ cs2metal host: x86_64-apple-darwin process under Rosetta 2 ──────────────┤
@@ -248,7 +249,10 @@ or the Linux kernel. Their imports bind instead to macOS libraries with the same
 
 The C++ runtime is the opposite case: Linux libstdc++ and libgcc_s are loaded **as
 guest code** from the owner's copy of the Steam Linux Runtime, because macOS libc++
-does not share their data layouts.
+does not share their data layouts. So are the other libraries of that runtime the
+game links against and does not carry itself (libuuid for libtier0; glib, harfbuzz,
+zlib, and the rest for its font and video libraries): `tools/runtime-libraries.txt`
+lists them, and `install.sh` and the app extract exactly those.
 
 ## Diagnostics
 

@@ -660,14 +660,24 @@ final class AppModel {
 
     // MARK: - Maintenance
 
-    /// Checks every game file with steamcmd, downloads what differs, and
-    /// records the baseline again.
+    /// Downloads the runtime's libraries again if any is missing, checks every
+    /// game file with steamcmd, downloads what differs, and records the
+    /// baseline again.
     func repairGame() {
         guard !isBusy else { return }
         showSettings = false
         playTask = Task {
             defer { activity = nil }
             do {
+                let runtime = SteamRuntime(layout: layout)
+                if !runtime.isInstalled {
+                    activity = Activity(title: L("repair.runtime"), fraction: 0, action: .cancel)
+                    try await runtime.install { received, expected in
+                        Task { @MainActor in
+                            self.activity?.fraction = expected.map { Double(received) / Double($0) }
+                        }
+                    }
+                }
                 activity = Activity(title: L("activity.repairing"), fraction: 0, action: .cancel)
                 meter.reset()
                 try await steamcmd.installGame(into: layout.game) { event in

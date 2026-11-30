@@ -24,8 +24,11 @@ sdl="$game_dir/game/bin/linuxsteamrt64/libSDL3.so.0"
 fake="$(mktemp -d)/cs2-metal"
 trap 'rm -rf "$(dirname "$fake")"' EXIT
 mkdir -p "$fake/data/steamcmd" "$fake/data/sniper/files/lib/x86_64-linux-gnu"
-cp "$runtime_dir/files/lib/x86_64-linux-gnu/libstdc++.so.6" "$runtime_dir/files/lib/x86_64-linux-gnu/libgcc_s.so.1" \
-    "$fake/data/sniper/files/lib/x86_64-linux-gnu/"
+grep -v '^#' "$root/tools/runtime-libraries.txt" | while read -r soname; do
+    if [ -n "$soname" ]; then
+        cp -L "$runtime_dir/files/lib/x86_64-linux-gnu/$soname" "$fake/data/sniper/files/lib/x86_64-linux-gnu/"
+    fi
+done
 
 # The fake steamcmd: the lines the app reads, in steamcmd's words.
 cat > "$fake/data/steamcmd/steamcmd.sh" << 'FAKE'
