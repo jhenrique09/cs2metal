@@ -108,7 +108,8 @@ The app uses the system's own controls, colours, and appearance (light or
 dark), in standard forms and a standard window. Its icon is Counter-Strike 2's
 own, `launcher/artwork/game-icon.png`, drawn on the rounded square of a macOS
 icon at build time (`make-artwork`): the app, the host (so the Dock shows it
-while the game runs), the disk image, and the launcher's header all show it.
+while the game runs; the host ignores the game's `SDL_SetWindowIcon`, which
+would put the bare bitmap there instead), the disk image, and the launcher's header all show it.
 Carrying it is the owner's [decision](GAME_ICON_DECISION.md) of 29 November
 2026.
 

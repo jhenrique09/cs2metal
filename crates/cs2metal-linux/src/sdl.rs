@@ -1196,6 +1196,15 @@ extern "C" fn minimize_window(_window: u64) -> bool {
     true
 }
 
+/// `SDL_SetWindowIcon(window, icon)`: not done. Under Cocoa, host SDL makes the
+/// surface the application's icon, `-[NSApplication setApplicationIconImage:]`,
+/// and the game hands it its own square bitmap: the Dock then showed that bitmap,
+/// edge to edge, in place of the bundle's icon on the rounded square of a macOS
+/// icon. The window has no icon of its own on macOS, so the bundle's is kept.
+extern "C" fn set_window_icon(_window: u64, _icon: u64) -> bool {
+    true
+}
+
 // --- Message boxes -------------------------------------------------------------------
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -1938,6 +1947,7 @@ fn wrapper(name: &[u8]) -> Option<u64> {
         b"SDL_GetAudioStreamData" if tracing() => counted_get as *const (),
         b"SDL_PeepEvents" => peep_events as *const (),
         b"SDL_MinimizeWindow" => minimize_window as *const (),
+        b"SDL_SetWindowIcon" => set_window_icon as *const (),
         b"SDL_ShowMessageBox" => show_message_box as *const (),
         b"SDL_ShowSimpleMessageBox" => show_simple_message_box as *const (),
         b"SDL_SetWindowSize" => fitted_set_size as *const (),
@@ -2489,6 +2499,7 @@ mod tests {
             "SDL_RaiseWindow",
             "SDL_DestroyWindow",
             "SDL_CreateWindowWithProperties",
+            "SDL_SetWindowIcon",
         ] {
             assert!(wrapper(name.as_bytes()).is_some(), "{name}");
         }
