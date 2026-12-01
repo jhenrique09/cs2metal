@@ -81,6 +81,14 @@ what is drawn and needs a decision of its own.
 - A first match after a driver or macOS change compiles seconds, not a minute,
   for what earlier sessions reached. Pipelines no session reached still
   compile in the match that first reaches them.
+- An update of the app is covered too. With a locally packaged app whose host
+  and replayer had never run, the replay compiled 338 libraries in about
+  90 s once, then nothing; the new host's first offline match on de_inferno,
+  with the game's own cache dropped, created 546 pipelines and compiled 10
+  times, 1.1 s in all, the longest frame 103 ms (1 December 2026).
+- The stamp names the driver library by its bytes, so a release whose
+  MoltenVK was built again from the same commit replays the record once; when
+  Metal's cache holds everything that takes seconds.
 - The record takes room: 74 MB after one session on one map, nearly all of it
   the game's shader modules, which the renderer creates all at once. Later
   sessions add only new pipelines.
