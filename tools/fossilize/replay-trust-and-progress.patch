@@ -1,0 +1,172 @@
+diff --git a/cli/fossilize_replay.cpp b/cli/fossilize_replay.cpp
+index 07c3ffd..001dc56 100644
+--- a/cli/fossilize_replay.cpp
++++ b/cli/fossilize_replay.cpp
+@@ -61,6 +61,25 @@
+ #endif
+ 
+ using namespace Fossilize;
++
++// The database was recorded on this device, by the driver that replays it, so
++// every object in it was created once already: the feature filter, made for
++// databases gathered on other devices, is not asked (cs2metal).
++static bool trust_recorded = false;
++
++// --report-progress: one line on standard output for each pipeline compiled,
++// "fossilize-progress <done> <total>", for a launcher's progress bar (cs2metal).
++static bool report_progress = false;
++static std::atomic<uint32_t> progress_done;
++static uint32_t progress_total;
++static void pipeline_done()
++{
++	if (!report_progress)
++		return;
++	uint32_t done = progress_done.fetch_add(1, std::memory_order_relaxed) + 1;
++	printf("fossilize-progress %u %u\n", done, progress_total);
++	fflush(stdout);
++}
+ using namespace std;
+ 
+ #ifndef FOSSILIZE_REPLAY_WRAPPER_ENV
+@@ -1267,7 +1286,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 			return false;
+ 		}
+ 
+-		if (!device->get_feature_filter().graphics_pipeline_is_supported(work_item.create_info.graphics_create_info))
++		if (!trust_recorded && !device->get_feature_filter().graphics_pipeline_is_supported(work_item.create_info.graphics_create_info))
+ 		{
+ 			LOGW("Graphics pipeline %016" PRIx64 " is not supported by current device, skipping.\n", work_item.hash);
+ 			return false;
+@@ -1306,7 +1325,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 			return false;
+ 		}
+ 
+-		if (!device->get_feature_filter().compute_pipeline_is_supported(work_item.create_info.compute_create_info))
++		if (!trust_recorded && !device->get_feature_filter().compute_pipeline_is_supported(work_item.create_info.compute_create_info))
+ 		{
+ 			LOGW("Compute pipeline %016" PRIx64 " is not supported by current device, skipping.\n", work_item.hash);
+ 			return false;
+@@ -1356,7 +1375,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 			}
+ 		}
+ 
+-		if (!device->get_feature_filter().raytracing_pipeline_is_supported(work_item.create_info.raytracing_create_info))
++		if (!trust_recorded && !device->get_feature_filter().raytracing_pipeline_is_supported(work_item.create_info.raytracing_create_info))
+ 		{
+ 			LOGW("Raytracing pipeline %016" PRIx64 " is not supported by current device, skipping.\n", work_item.hash);
+ 			return false;
+@@ -1542,6 +1561,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 
+ 			graphics_pipeline_ns.fetch_add(duration_ns, std::memory_order_relaxed);
+ 			graphics_pipeline_count.fetch_add(1, std::memory_order_relaxed);
++			pipeline_done();
+ 
+ 			if (primary)
+ 			{
+@@ -1606,6 +1626,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 
+ 			compute_pipeline_ns.fetch_add(duration_ns, std::memory_order_relaxed);
+ 			compute_pipeline_count.fetch_add(1, std::memory_order_relaxed);
++			pipeline_done();
+ 
+ 			if (primary)
+ 			{
+@@ -1670,6 +1691,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 
+ 			raytracing_pipeline_ns.fetch_add(duration_ns, std::memory_order_relaxed);
+ 			raytracing_pipeline_count.fetch_add(1, std::memory_order_relaxed);
++			pipeline_done();
+ 
+ 			if (primary)
+ 			{
+@@ -2213,7 +2235,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 			return false;
+ 		}
+ 
+-		if (!device->get_feature_filter().sampler_is_supported(create_info))
++		if (!trust_recorded && !device->get_feature_filter().sampler_is_supported(create_info))
+ 		{
+ 			LOGW("Sampler %016" PRIx64 " is not supported. Skipping.\n", index);
+ 			return false;
+@@ -2251,7 +2273,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 			return false;
+ 		}
+ 
+-		if (!device->get_feature_filter().descriptor_set_layout_is_supported(create_info))
++		if (!trust_recorded && !device->get_feature_filter().descriptor_set_layout_is_supported(create_info))
+ 		{
+ 			LOGW("Descriptor set layout %016" PRIx64 " is not supported. Skipping.\n", index);
+ 			return false;
+@@ -2282,7 +2304,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 		if (get_per_thread_data().expected_tag != RESOURCE_PIPELINE_LAYOUT)
+ 			return false;
+ 
+-		if (!device->get_feature_filter().pipeline_layout_is_supported(create_info))
++		if (!trust_recorded && !device->get_feature_filter().pipeline_layout_is_supported(create_info))
+ 		{
+ 			LOGW("Pipeline layout %016" PRIx64 " is not supported. Skipping.\n", index);
+ 			return false;
+@@ -2313,7 +2335,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 		if (get_per_thread_data().expected_tag != RESOURCE_RENDER_PASS)
+ 			return false;
+ 
+-		if (!device->get_feature_filter().render_pass_is_supported(create_info))
++		if (!trust_recorded && !device->get_feature_filter().render_pass_is_supported(create_info))
+ 		{
+ 			LOGW("Render pass %016" PRIx64 " is not supported. Skipping.\n", index);
+ 			return false;
+@@ -2345,7 +2367,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 		if (get_per_thread_data().expected_tag != RESOURCE_RENDER_PASS)
+ 			return false;
+ 
+-		if (!device->get_feature_filter().render_pass2_is_supported(create_info))
++		if (!trust_recorded && !device->get_feature_filter().render_pass2_is_supported(create_info))
+ 		{
+ 			LOGW("Render pass (version 2) %016" PRIx64 " is not supported. Skipping.\n", index);
+ 			return false;
+@@ -2461,7 +2483,7 @@ struct ThreadedReplayer : StateCreatorInterface
+ 		}
+ #endif
+ 
+-		if (!device->get_feature_filter().shader_module_is_supported(create_info))
++		if (!trust_recorded && !device->get_feature_filter().shader_module_is_supported(create_info))
+ 		{
+ 			LOGW("Shader module %0" PRIx64 " is not supported on this device.\n", hash);
+ 			*module = VK_NULL_HANDLE;
+@@ -3648,6 +3670,8 @@ static void print_help()
+ 	     "\t[--enable-pipeline-stats <path>]\n"
+ 	     "\t[--spirv-val]\n"
+ 	     "\t[--num-threads <count>]\n"
++	     "\t[--trust-recorded]\n"
++	     "\t[--report-progress]\n"
+ 	     "\t[--loop <count>]\n"
+ 	     "\t[--on-disk-pipeline-cache <path>]\n"
+ 	     "\t[--on-disk-validation-cache <path>]\n"
+@@ -4241,6 +4265,18 @@ static int run_normal_process(ThreadedReplayer &replayer, const vector<const cha
+ 		}
+ 	}
+ 
++	if (report_progress)
++	{
++		for (auto tag : { RESOURCE_GRAPHICS_PIPELINE, RESOURCE_COMPUTE_PIPELINE, RESOURCE_RAYTRACING_PIPELINE })
++		{
++			size_t count = 0;
++			if (resolver->get_hash_list_for_resource_tag(tag, &count, nullptr))
++				progress_total += uint32_t(count);
++		}
++		printf("fossilize-progress 0 %u\n", progress_total);
++		fflush(stdout);
++	}
++
+ 	for (auto &tag : initial_playback_order)
+ 	{
+ 		auto main_thread_start = std::chrono::steady_clock::now();
+@@ -4667,6 +4703,8 @@ int main(int argc, char *argv[])
+ 	});
+ 	cbs.add("--enable-pipeline-stats", [&](CLIParser &parser) { replayer_opts.pipeline_stats_path = parser.next_string(); });
+ 	cbs.add("--on-disk-module-identifier", [&](CLIParser &parser) { replayer_opts.on_disk_module_identifier_path = parser.next_string(); });
++	cbs.add("--trust-recorded", [&](CLIParser &) { trust_recorded = true; });
++	cbs.add("--report-progress", [&](CLIParser &) { report_progress = true; });
+ 
+ #ifndef NO_ROBUST_REPLAYER
+ 	cbs.add("--quiet-slave", [&](CLIParser &) { quiet_slave = true; });

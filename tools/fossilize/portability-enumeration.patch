@@ -1,0 +1,18 @@
+diff --git a/cli/device.cpp b/cli/device.cpp
+index 05e6e73..e71f319 100644
+--- a/cli/device.cpp
++++ b/cli/device.cpp
+@@ -347,6 +347,13 @@ bool VulkanDevice::init_device(const Options &opts)
+ 	instance_info.enabledExtensionCount = uint32_t(active_exts.size());
+ 	instance_info.ppEnabledExtensionNames = active_exts.empty() ? nullptr : active_exts.data();
+ 
++#ifdef VK_KHR_portability_enumeration
++	// A portability driver, such as MoltenVK, is only listed to an instance
++	// that asks for it.
++	if (find_extension(exts, VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME))
++		instance_info.flags |= VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
++#endif
++
+ 	if (vkCreateInstance(&instance_info, nullptr, &instance) != VK_SUCCESS)
+ 	{
+ 		LOGE("Failed to create instance.\n");

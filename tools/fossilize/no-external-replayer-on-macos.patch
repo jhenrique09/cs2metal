@@ -1,0 +1,15 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 473c6b0..a745d2e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -75,7 +75,9 @@ if (WIN32 AND CMAKE_COMPILER_IS_GNUCXX)
+ 	target_compile_definitions(fossilize PUBLIC __USE_MINGW_ANSI_STDIO=1)
+ endif()
+ 
+-if (NOT ANDROID)
++# The external replayer starts replayer processes the Linux way (prctl,
++# signalfd, epoll); macOS replays in one process (NO_ROBUST_REPLAYER).
++if (NOT ANDROID AND NOT APPLE)
+     target_sources(fossilize PRIVATE fossilize_external_replayer.cpp fossilize_external_replayer.hpp)
+ endif()
+ 
