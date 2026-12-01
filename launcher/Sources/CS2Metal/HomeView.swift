@@ -136,6 +136,16 @@ private struct StatusSection: View {
                     }
                 }
             }
+            if !model.pipelinesRecorded {
+                LabeledContent(L("home.shaders")) {
+                    HStack(spacing: 10) {
+                        Text(L("home.shaders.none")).foregroundStyle(.secondary)
+                        Button(L("home.shaders.record", model.mapTour.minutes)) { model.recordMaps() }
+                            .disabled(model.isBusy)
+                    }
+                }
+                .help(L("settings.shaders.detail", model.mapTour.minutes))
+            }
             LabeledContent(L("home.library")) {
                 if model.shortcutAdded {
                     Text(L("home.library.added")).foregroundStyle(.secondary)

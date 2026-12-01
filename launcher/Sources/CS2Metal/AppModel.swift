@@ -110,6 +110,9 @@ final class AppModel {
     var steamStatus: SteamClient.Status = .notInstalled
     var steamRunning = false
     var shortcutAdded = false
+    /// Whether the record of the game's pipelines holds anything yet; until
+    /// then the home screen offers the map tour.
+    var pipelinesRecorded = true
     var addToSteamAtFinish = true
     /// Built for the snapshots of tools/package-app.sh: nothing starts by itself.
     var isSnapshot = false
@@ -173,6 +176,7 @@ final class AppModel {
 
     func refreshInstallation() {
         installation = Installation(layout: layout)
+        pipelinesRecorded = !bundle.hasShaderCache || MapTour.recorded(in: layout)
     }
 
     func setLanguage(_ language: AppLanguage) {
@@ -564,6 +568,103 @@ final class AppModel {
         case let .failure(error):
             notice = Notice(kind: .error, title: L("shaders.failed"), message: error.localizedDescription)
         }
+    }
+
+    /// The maps the tour visits and about how long it takes, in minutes.
+    var mapTour: (maps: [String], minutes: Int) {
+        let maps = MapTour.maps(in: layout)
+        return (maps, MapTour.minutes(maps.count))
+    }
+
+    /// A first record of the game's pipelines: the game started offline once
+    /// and taken to each map, with bots, through its remote console, then
+    /// quit (MapTour, docs/SHADER_CACHE_DECISION.md). Cancel ends it.
+    func recordMaps() {
+        guard !isBusy, installation.isReady, bundle.hasShaderCache, !mapTour.maps.isEmpty else { return }
+        notice = nil
+        playTask = Task { await runMapTour() }
+    }
+
+    private func runMapTour() async {
+        var game: NSRunningApplication?
+        defer {
+            activity = nil
+            refreshInstallation()
+        }
+        let maps = mapTour.maps
+        do {
+            if let running = GameLauncher.runningGame() {
+                running.activate()
+                notice = Notice(kind: .info, title: L("play.alreadyRunning"))
+                return
+            }
+            try await ensureSteam()
+            activity = Activity(title: L("activity.preparing"), action: .cancel)
+            try await host.makeShims()
+            await GameLauncher.applyFirstLaunchPreset(bundle: bundle, layout: layout, steam: steamPaths)
+            GameLauncher.keepConsoleLog(layout: layout)
+            try Task.checkCancellation()
+            await prepareShaders()
+            try Task.checkCancellation()
+
+            // The log the last session left is kept; an empty one keeps its
+            // "in game" from being taken for this one's.
+            try? Data().write(to: layout.consoleLog)
+            let console = ConsoleLog(url: layout.consoleLog)
+            let plan = GameLauncher.plan(bundle: bundle, layout: layout, steam: steamPaths, options: LaunchOptions(
+                online: false, extraArguments: MapTour.arguments(first: maps[0]), overlay: false))
+            game = try await GameLauncher.start(plan)
+            var visited = 0
+            for (index, map) in maps.enumerated() {
+                let step = { (detail: String) in
+                    Activity(title: L("tour.title"), detail: detail,
+                             fraction: Double(index) / Double(maps.count), action: .cancel)
+                }
+                activity = step(L("tour.loading", map, index + 1, maps.count))
+                var mark: UInt64 = 0
+                if index > 0 {
+                    mark = console.end()
+                    EngineConsole.send("map \(map)")
+                }
+                let started = Date()
+                var arrived = false
+                while Date().timeIntervalSince(started) < MapTour.loadTimeout {
+                    guard let game, !game.isTerminated else { throw SetupError.host(L("tour.gameEnded")) }
+                    if console.contains(ConsoleLog.inGame, after: mark) {
+                        arrived = true
+                        break
+                    }
+                    try await Task.sleep(for: .seconds(1))
+                }
+                guard arrived else { continue }
+                activity = step(L("tour.visiting", map, index + 1, maps.count))
+                try await Task.sleep(for: .seconds(3))
+                // In a team the player's own view is drawn too.
+                EngineConsole.send("jointeam 3 1")
+                try await Task.sleep(for: .seconds(MapTour.stay))
+                visited += 1
+            }
+            activity = Activity(title: L("tour.title"), detail: L("tour.quitting"), fraction: 1)
+            await endTour(game)
+            notice = Notice(kind: .success, title: L("tour.done", visited))
+        } catch is CancellationError {
+            await endTour(game)
+        } catch {
+            await endTour(game)
+            show(error, title: L("tour.failed"))
+        }
+    }
+
+    /// Quits the tour's game through its console, as its menu would; asks
+    /// macOS to quit it if it has not after a minute.
+    private func endTour(_ game: NSRunningApplication?) async {
+        guard let game, !game.isTerminated else { return }
+        EngineConsole.send("quit")
+        let deadline = Date().addingTimeInterval(60)
+        while !game.isTerminated, Date() < deadline {
+            try? await Task.sleep(for: .seconds(1))
+        }
+        if !game.isTerminated { game.terminate() }
     }
 
     private func runPlay() async {

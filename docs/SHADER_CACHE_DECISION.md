@@ -63,9 +63,13 @@ what is drawn and needs a decision of its own.
    the host's bundle, with its progress on screen ("Preparing shaders"). It
    starts on its own after an update of the app or of macOS. It can be skipped;
    an online start while the record is not replayed asks first.
-4. **A first record is offered.** With an empty record, the launcher offers to
-   start the game offline once on each map of the casual pool, which records
-   the pipelines those maps use.
+4. **A first record is offered.** While the record is empty, the app's home
+   screen offers to record it, and its settings offer it at any time: the
+   game starts offline (`-insecure`) without the Steam overlay, and the app
+   takes it to each bomb and hostage map installed, with bots, through the
+   engine's remote console on the loopback interface (`-netconport`), joins a
+   team for 25 s on each, and quits it. A tour of three maps took two minutes
+   on an M1 Max and recorded 478 graphics pipelines.
 5. **Nothing recorded leaves the Mac.** The record holds the game's shaders.
    It is never tracked, never put in a release, and never sent anywhere.
 6. **Releases carry Fossilize** (the layer, `fossilize-replay`, and

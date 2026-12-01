@@ -125,6 +125,12 @@ enum Snapshots {
                 m.activity = Activity(title: L("activity.shaders"), detail: L("activity.shaders.detail", 412, 1873),
                                       fraction: 0.22, action: .skipShaders)
             }),
+            ("home-tour", { m in
+                ready(m)
+                m.pipelinesRecorded = false
+                m.activity = Activity(title: L("tour.title"), detail: L("tour.visiting", "de_inferno", 4, 11),
+                                      fraction: 3.0 / 11, action: .cancel)
+            }),
             ("home-running", { m in
                 ready(m)
                 let plan = LaunchPlan(hostApp: URL(fileURLWithPath: "/tmp/x.app"), arguments: [],

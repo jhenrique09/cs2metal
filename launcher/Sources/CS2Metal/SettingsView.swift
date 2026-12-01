@@ -56,6 +56,15 @@ struct SettingsView: View {
                     DetailRow(title: L("settings.repair"), detail: L("settings.repair.detail")) {
                         Button(L("settings.repair.button")) { model.repairGame() }.disabled(model.isBusy)
                     }
+                    if model.bundle.hasShaderCache {
+                        DetailRow(title: L("settings.shaders"), detail: L("settings.shaders.detail", model.mapTour.minutes)) {
+                            Button(L("settings.shaders.button")) {
+                                model.showSettings = false
+                                model.recordMaps()
+                            }
+                            .disabled(model.isBusy || model.mapTour.maps.isEmpty)
+                        }
+                    }
                     DetailRow(title: L("home.library"),
                               detail: model.shortcutAdded ? L("home.library.added") : L("home.library.detail")) {
                         Button(model.shortcutAdded ? L("settings.library.again") : L("home.library.add")) {

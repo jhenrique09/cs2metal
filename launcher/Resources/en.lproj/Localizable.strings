@@ -121,6 +121,19 @@
 "activity.shaders.skip" = "Skip";
 "shaders.skipped" = "Shaders not prepared: the first match on a map may stutter";
 "shaders.failed" = "The shaders could not be prepared";
+"home.shaders" = "Shaders";
+"home.shaders.none" = "Not recorded yet";
+"home.shaders.record" = "Record (about %ld min)";
+"settings.shaders" = "Record shaders for every map";
+"settings.shaders.detail" = "Starts the game offline, with bots, once on each map, about %ld minutes, so that the first match on each does not stop to compile shaders. The game's window opens and moves by itself; leave it until it closes.";
+"settings.shaders.button" = "Record";
+"tour.title" = "Recording shaders for every map";
+"tour.loading" = "Loading %@ (%ld of %ld)…";
+"tour.visiting" = "On %@ (%ld of %ld)";
+"tour.quitting" = "Closing the game…";
+"tour.done" = "Shaders recorded on %ld maps";
+"tour.failed" = "The shader recording stopped";
+"tour.gameEnded" = "The game closed before the last map.";
 "activity.starting" = "Starting Counter-Strike 2…";
 
 "running.title" = "Counter-Strike 2 is running";

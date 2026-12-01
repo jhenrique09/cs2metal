@@ -461,3 +461,80 @@ private final class Collected: @unchecked Sendable {
     var items: [String] { lock.withLock { values } }
     func add(_ value: String) { lock.withLock { values.append(value) } }
 }
+
+struct MapTourTests {
+    @Test func onlyBombAndHostageMapsAreVisited() {
+        #expect(MapTour.mapName("de_dust2.vpk") == "de_dust2")
+        #expect(MapTour.mapName("cs_office.vpk") == "cs_office")
+        #expect(MapTour.mapName("ar_shoots.vpk") == nil)
+        #expect(MapTour.mapName("de_dust2_vanity.vpk") == nil)
+        #expect(MapTour.mapName("de_dust2.vpk.sig") == nil)
+        #expect(MapTour.mapName("lobby_mapveto.vpk") == nil)
+    }
+
+    @Test func theInstalledMapsAreListedInOrder() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = Layout(home: root)
+        let maps = layout.game.appendingPathComponent("game/csgo/maps", isDirectory: true)
+        try FileManager.default.createDirectory(at: maps, withIntermediateDirectories: true)
+        for name in ["de_nuke.vpk", "ar_baggage.vpk", "cs_italy.vpk", "de_anubis.vpk", "de_nuke_vanity.vpk"] {
+            try Data().write(to: maps.appendingPathComponent(name))
+        }
+        #expect(MapTour.maps(in: layout) == ["cs_italy", "de_anubis", "de_nuke"])
+        #expect(MapTour.maps(in: Layout(home: root.appendingPathComponent("none"))).isEmpty)
+    }
+
+    @Test func theTourStartsOnItsFirstMapWithTheRemoteConsole() {
+        #expect(MapTour.arguments(first: "de_dust2") == "-netconport 29016 +map de_dust2")
+        #expect(MapTour.minutes(0) == 1)
+        #expect(MapTour.minutes(3) == 3)
+        #expect(MapTour.minutes(16) == 11)
+    }
+
+    @Test func theConsoleLogIsReadAfterAPoint() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let log = ConsoleLog(url: root.appendingPathComponent("console.log"))
+        #expect(log.end() == 0)
+        #expect(!log.contains(ConsoleLog.inGame, after: 0))
+        try Data("ChangeGameUIState: CSGO_GAME_UI_STATE_LOADINGSCREEN -> CSGO_GAME_UI_STATE_INGAME\n".utf8).write(to: log.url)
+        let mark = log.end()
+        #expect(log.contains(ConsoleLog.inGame, after: 0))
+        #expect(!log.contains(ConsoleLog.inGame, after: mark))
+        let handle = try FileHandle(forWritingTo: log.url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data("x -> CSGO_GAME_UI_STATE_INGAME\n".utf8))
+        try handle.close()
+        #expect(log.contains(ConsoleLog.inGame, after: mark))
+        // The engine started its log again: shorter than the mark, read whole.
+        try Data("-> CSGO_GAME_UI_STATE_INGAME".utf8).write(to: log.url)
+        #expect(log.contains(ConsoleLog.inGame, after: mark))
+    }
+
+    @Test func aCommandReachesTheConsoleOrSaysNothingListens() throws {
+        // A listener of its own, on another port than a game's.
+        let port: UInt16 = 29_461
+        let server = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(server) }
+        var yes: Int32 = 1
+        setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(server, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        try #require(bound == 0)
+        listen(server, 1)
+        #expect(EngineConsole.send("map de_dust2", port: port))
+        let client = accept(server, nil, nil)
+        defer { close(client) }
+        var buffer = [UInt8](repeating: 0, count: 64)
+        let count = read(client, &buffer, buffer.count)
+        #expect(String(decoding: buffer.prefix(max(count, 0)), as: UTF8.self) == "map de_dust2\n")
+        #expect(!EngineConsole.send("quit", port: 29_462))
+    }
+}

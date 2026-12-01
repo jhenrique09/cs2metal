@@ -120,6 +120,19 @@
 "activity.shaders.skip" = "Pular";
 "shaders.skipped" = "Shaders não preparados: a primeira partida em cada mapa pode travar";
 "shaders.failed" = "Não foi possível preparar os shaders";
+"home.shaders" = "Shaders";
+"home.shaders.none" = "Ainda não gravados";
+"home.shaders.record" = "Gravar (cerca de %ld min)";
+"settings.shaders" = "Gravar shaders de todos os mapas";
+"settings.shaders.detail" = "Abre o jogo offline, com bots, uma vez em cada mapa, cerca de %ld minutos, para que a primeira partida em cada um não pare para compilar shaders. A janela do jogo abre e muda de mapa sozinha; deixe-a até fechar.";
+"settings.shaders.button" = "Gravar";
+"tour.title" = "Gravando shaders de todos os mapas";
+"tour.loading" = "Carregando %@ (%ld de %ld)…";
+"tour.visiting" = "Em %@ (%ld de %ld)";
+"tour.quitting" = "Fechando o jogo…";
+"tour.done" = "Shaders gravados em %ld mapas";
+"tour.failed" = "A gravação de shaders parou";
+"tour.gameEnded" = "O jogo fechou antes do último mapa.";
 "activity.starting" = "Iniciando o Counter-Strike 2…";
 
 "running.title" = "O Counter-Strike 2 está aberto";
