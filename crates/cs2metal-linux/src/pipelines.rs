@@ -118,6 +118,97 @@ fn prepare_once() {
     }
 }
 
+/// A creation of pipelines that took at least this long compiled shaders for
+/// Metal while a frame waited, rather than finding them in Metal's cache.
+pub(crate) const SLOW: std::time::Duration = std::time::Duration::from_millis(50);
+/// Slow creations named one by one, before only the summaries go on.
+const NAMED: u32 = 40;
+/// How often the summary is written, while creations come.
+const SUMMARY_PERIOD: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What the session's pipeline creations cost so far.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Creations {
+    pub pipelines: u64,
+    pub slow: u32,
+    pub slow_time: std::time::Duration,
+    pub longest: std::time::Duration,
+    last_summary: Option<std::time::Instant>,
+    summarized: u64,
+}
+
+impl Creations {
+    /// Counts one call that created `count` pipelines in `took`, and returns
+    /// the lines to write: the call when it was slow, among the first ones,
+    /// and a summary at most once a period.
+    pub(crate) fn add(
+        &mut self,
+        count: u32,
+        took: std::time::Duration,
+        now: std::time::Instant,
+        clock_millis: u128,
+    ) -> Vec<String> {
+        let mut lines = Vec::new();
+        self.pipelines += u64::from(count);
+        if took >= SLOW {
+            self.slow += 1;
+            self.slow_time += took;
+            if self.slow <= NAMED {
+                lines.push(format!(
+                    "cs2metal: pipelines: {count} created in {} ms at {}.{:03} (Unix time), compiled for Metal{}",
+                    took.as_millis(),
+                    clock_millis / 1000,
+                    clock_millis % 1000,
+                    if self.slow == NAMED { "; from here on only the summaries" } else { "" }
+                ));
+            }
+        }
+        self.longest = self.longest.max(took);
+        let due = self
+            .last_summary
+            .is_none_or(|last| now.duration_since(last) >= SUMMARY_PERIOD);
+        if due && self.pipelines != self.summarized {
+            self.last_summary = Some(now);
+            self.summarized = self.pipelines;
+            lines.push(self.summary());
+        }
+        lines
+    }
+
+    pub(crate) fn summary(&self) -> String {
+        format!(
+            "cs2metal: pipelines so far: {} created, {} times over {} ms ({:.1} s in all), the longest {} ms",
+            self.pipelines,
+            self.slow,
+            SLOW.as_millis(),
+            self.slow_time.as_secs_f64(),
+            self.longest.as_millis()
+        )
+    }
+}
+
+/// Counts a creation the Vulkan bridge timed, and writes what it says.
+pub(crate) fn created(count: u32, took: std::time::Duration) {
+    static CREATIONS: std::sync::Mutex<Creations> = std::sync::Mutex::new(Creations {
+        pipelines: 0,
+        slow: 0,
+        slow_time: std::time::Duration::ZERO,
+        longest: std::time::Duration::ZERO,
+        last_summary: None,
+        summarized: 0,
+    });
+    let clock = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let lines = match CREATIONS.lock() {
+        Ok(mut creations) => creations.add(count, took, std::time::Instant::now(), clock),
+        Err(_) => return,
+    };
+    for line in lines {
+        eprintln!("{line}");
+    }
+}
+
 /// How the record's lock is taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lock {
@@ -194,6 +285,61 @@ mod tests {
         assert!(lock(dir.path(), Lock::Shared).expect("lock").is_none());
         drop(merge);
         assert!(lock(dir.path(), Lock::Shared).expect("lock").is_some());
+    }
+
+    #[test]
+    fn slow_creations_are_named_and_summarized() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut c = Creations::default();
+        let lines = c.add(1, Duration::from_millis(2), start, 1_000_123);
+        assert_eq!(lines.len(), 1, "the first summary: {lines:?}");
+        assert!(
+            lines[0].contains("1 created, 0 times over 50 ms"),
+            "{lines:?}"
+        );
+        let lines = c.add(
+            3,
+            Duration::from_millis(412),
+            start + Duration::from_secs(1),
+            1_001_456,
+        );
+        assert_eq!(
+            lines,
+            [
+                "cs2metal: pipelines: 3 created in 412 ms at 1001.456 (Unix time), compiled for Metal"
+            ]
+        );
+        let lines = c.add(
+            1,
+            Duration::from_millis(5),
+            start + Duration::from_secs(61),
+            0,
+        );
+        assert_eq!(
+            lines,
+            [
+                "cs2metal: pipelines so far: 5 created, 1 times over 50 ms (0.4 s in all), the longest 412 ms"
+            ]
+        );
+        // Nothing new: no summary.
+        assert!(
+            c.add(0, Duration::ZERO, start + Duration::from_secs(200), 0)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn only_the_first_slow_creations_are_named() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let mut c = Creations::default();
+        let named = (0..NAMED + 10)
+            .flat_map(|_| c.add(1, Duration::from_millis(80), now, 0))
+            .filter(|l| l.contains("compiled for Metal"))
+            .count();
+        assert_eq!(named, NAMED as usize);
+        assert_eq!(c.slow, NAMED + 10);
     }
 
     #[test]

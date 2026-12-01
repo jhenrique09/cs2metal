@@ -89,6 +89,43 @@ extension HostTools {
         }
     }
 
+    /// What `cs2metal shaders status` says: whether the record is empty,
+    /// ready, or to be replayed, and why. Nil where it cannot be asked.
+    public func shaderStatus() async -> String? {
+        guard let program, bundle.hasShaderCache else { return nil }
+        var environment = ProcessInfo.processInfo.environment.filter { key, _ in
+            !key.hasPrefix("DYLD_") && !key.hasPrefix("VK_")
+        }
+        environment["VK_DRIVER_FILES"] = bundle.icd.path
+        guard let result = try? await ProcessRunner.run(program, ["shaders", "status", "--record", layout.pipelines.path],
+                                                        environment: environment),
+              result.status == 0,
+              let line = result.output.components(separatedBy: .newlines).last(where: { $0.hasPrefix("{") }),
+              let json = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+              let state = json["state"] as? String else { return nil }
+        let reason = (json["reason"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let parts = json["parts"] as? Int ?? 0
+        return [state, reason, parts > 0 ? "\(parts) part(s) to merge" : nil].compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// The record's size on disk.
+    public static func recordSize(_ layout: Layout) -> Int64 {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: layout.pipelines.path)) ?? []
+        return names.filter { $0.hasSuffix(".foz") }.reduce(Int64(0)) { sum, name in
+            let size = (try? FileManager.default.attributesOfItem(atPath: layout.pipelines.appendingPathComponent(name).path)[.size]
+                as? Int64) ?? 0
+            return sum + size
+        }
+    }
+
+    /// The last summary of pipeline creations a session's log holds
+    /// ("cs2metal: pipelines so far: ..."), without its prefix.
+    public static func lastPipelineSummary(inLog log: URL) -> String? {
+        guard let text = try? String(contentsOf: log, encoding: .utf8) else { return nil }
+        let prefix = "cs2metal: pipelines so far: "
+        return text.components(separatedBy: .newlines).last { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+    }
+
     /// One "progress <done> <total>" line of `cs2metal shaders prepare`.
     public static func parseShaderProgress(_ line: String) -> (Int, Int)? {
         let words = line.split(separator: " ")

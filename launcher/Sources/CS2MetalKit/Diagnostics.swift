@@ -48,9 +48,19 @@ public enum Diagnostics {
         } else {
             add("Newest release", "no repository in this build")
         }
+        let host = HostTools(bundle: bundle, layout: layout, steam: steam)
+        if bundle.hasShaderCache {
+            add("Shader cache", await host.shaderStatus() ?? "could not ask the host")
+            add("Pipeline record", "\(ByteFormat.string(HostTools.recordSize(layout))) in \(tidy(layout.pipelines))")
+        } else {
+            add("Shader cache", "not carried (no Fossilize in the host's bundle)")
+        }
         let logs = (try? FileManager.default.contentsOfDirectory(atPath: layout.logs.path))?
             .filter { $0.hasPrefix("cs2-") }.sorted().last
         add("Last log", logs.map { tidy(layout.logs.appendingPathComponent($0)) } ?? "none")
+        if let logs, let summary = HostTools.lastPipelineSummary(inLog: layout.logs.appendingPathComponent(logs)) {
+            add("Its pipelines", summary)
+        }
         return lines.joined(separator: "\n")
     }
 }

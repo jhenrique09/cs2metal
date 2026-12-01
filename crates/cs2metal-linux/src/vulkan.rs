@@ -133,6 +133,8 @@ fn wrapper(name: &[u8]) -> Option<u64> {
         b"vkResetCommandBuffer" if crate::record::enabled() => reset_command_buffer as *const (),
         b"vkFreeCommandBuffers" if crate::record::enabled() => free_command_buffers as *const (),
         b"vkCreateSwapchainKHR" => create_swapchain as *const (),
+        b"vkCreateGraphicsPipelines" => create_graphics_pipelines as *const (),
+        b"vkCreateComputePipelines" => create_compute_pipelines as *const (),
         b"vkGetSwapchainImagesKHR" => get_swapchain_images as *const (),
         b"vkDestroySwapchainKHR" => destroy_swapchain as *const (),
         b"vkCmdBlitImage" => blit_image as *const (),
@@ -1103,6 +1105,69 @@ extern "C" fn create_swapchain(device: u64, info: u64, _allocator: u64, out: u64
         eprintln!("cs2metal: swapchain made: {}", present::describe());
     }
     result
+}
+
+/// `vkCreateGraphicsPipelines` and `vkCreateComputePipelines`, timed: a slow
+/// creation is MoltenVK having Metal compile while a frame waits, which the
+/// shader cache is there to spare (docs/SHADER_CACHE_DECISION.md). The log
+/// says how often and how long.
+fn create_pipelines(
+    name: &CStr,
+    device: u64,
+    cache: u64,
+    count: u32,
+    infos: u64,
+    pipelines: u64,
+) -> i32 {
+    let f = device_function(device, name);
+    if f == 0 {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    // SAFETY: the loader's function of that name; both share one signature.
+    // The guest's allocation callbacks are guest code, and stay behind, as for
+    // the other adjusted calls; vkDestroyPipeline leaves them behind too.
+    let f: extern "C" fn(u64, u64, u32, u64, u64, u64) -> i32 =
+        unsafe { std::mem::transmute(f as usize) };
+    let started = std::time::Instant::now();
+    let result = f(device, cache, count, infos, 0, pipelines);
+    crate::pipelines::created(count, started.elapsed());
+    result
+}
+
+extern "C" fn create_graphics_pipelines(
+    device: u64,
+    cache: u64,
+    count: u32,
+    infos: u64,
+    _allocator: u64,
+    pipelines: u64,
+) -> i32 {
+    create_pipelines(
+        c"vkCreateGraphicsPipelines",
+        device,
+        cache,
+        count,
+        infos,
+        pipelines,
+    )
+}
+
+extern "C" fn create_compute_pipelines(
+    device: u64,
+    cache: u64,
+    count: u32,
+    infos: u64,
+    _allocator: u64,
+    pipelines: u64,
+) -> i32 {
+    create_pipelines(
+        c"vkCreateComputePipelines",
+        device,
+        cache,
+        count,
+        infos,
+        pipelines,
+    )
 }
 
 /// `vkGetSwapchainImagesKHR`: the images are kept with their swapchain.

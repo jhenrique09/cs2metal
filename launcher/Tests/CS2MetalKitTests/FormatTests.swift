@@ -538,3 +538,29 @@ struct MapTourTests {
         #expect(!EngineConsole.send("quit", port: 29_462))
     }
 }
+
+struct ShaderDiagnosticsTests {
+    @Test func theLastPipelineSummaryOfALogIsRead() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let log = root.appendingPathComponent("cs2-1.log")
+        try Data("""
+        cs2metal: pipelines so far: 10 created, 2 times over 50 ms (0.3 s in all), the longest 200 ms
+        other
+        cs2metal: pipelines so far: 30 created, 3 times over 50 ms (0.5 s in all), the longest 210 ms
+        """.utf8).write(to: log)
+        #expect(HostTools.lastPipelineSummary(inLog: log) == "30 created, 3 times over 50 ms (0.5 s in all), the longest 210 ms")
+        #expect(HostTools.lastPipelineSummary(inLog: root.appendingPathComponent("none")) == nil)
+    }
+
+    @Test func theRecordSizeCountsItsDatabasesOnly() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = Layout(home: root)
+        try FileManager.default.createDirectory(at: layout.pipelines, withIntermediateDirectories: true)
+        try Data(count: 100).write(to: layout.pipelines.appendingPathComponent("cs2.0123456789abcdef.foz"))
+        try Data(count: 20).write(to: layout.pipelines.appendingPathComponent("cs2.0123456789abcdef.1.foz"))
+        try Data(count: 7).write(to: layout.pipelines.appendingPathComponent("warm.json"))
+        #expect(HostTools.recordSize(layout) == 120)
+    }
+}
