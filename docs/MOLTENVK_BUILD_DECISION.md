@@ -63,6 +63,10 @@ newer MoltenVK than the SDK's" of [future work](FUTURE_WORK.md).
    first use: an Apple GPU hands out new textures holding magenta, which the
    game drew as a border with FSR on
    ([measurement](FSR_EDGE_MEASUREMENT_2026-12-01.md)).
+   The third makes an image the game gives the storage usage without
+   ShaderWrite until it is first bound as a storage image, which keeps Apple's
+   lossless compression on the targets the game never writes so
+   ([decision](SHADER_WRITE_DEFERRAL_DECISION.md)).
 
 ## Consequences
 

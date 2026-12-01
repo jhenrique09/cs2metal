@@ -1,0 +1,203 @@
+Makes an image that has the storage usage without ShaderWrite, and gives its
+texture ShaderWrite before its first use as a storage image, as Recall does
+for Overwatch on DXMT (https://github.com/AsherJN/recall, the
+render-target compression change of patches/dxmt-v1-performance.patch).
+ShaderWrite turns Apple's lossless compression off; Counter-Strike 2 gives
+most of its full-screen targets the storage usage and binds one of them as a
+storage image, and with the others compressed a frame takes 7% less GPU time
+(docs/LOSSLESS_COMPRESSION_MEASUREMENT_2026-12-01.md).
+
+Only an image of one sample, optimal tiling, one plane, no aliasing, no
+atomics, and a texture of its own (not placed in a heap) is so made. At the
+first descriptor write that binds it as a storage image, the device is waited
+for, the texture is copied into one with ShaderWrite, and that takes its
+place; the old texture and its views stay alive and resident for descriptors
+written before, which read what they held until written again.
+MVK_CONFIG_DEFER_SHADER_WRITE=0 turns it off.
+
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.mm b/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.mm
+index 3cdc623..4a319c9 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.mm
+@@ -1366,6 +1366,14 @@ static void writeDescriptorSetBinding(
+ 	const void* src, MVKDescriptorUpdateSourceType type, size_t stride,
+ 	uint32_t start, uint32_t count)
+ {
++	// An image bound as a storage image needs ShaderWrite, which an image may have been made without
++	// (MVKImage::getMTLTextureUsage()); it gets it before the descriptor takes its texture.
++	if (binding->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && src) {
++		for (uint32_t i = 0; i < count; i++) {
++			const auto* info = reinterpret_cast<const VkDescriptorImageInfo*>(static_cast<const char*>(src) + i * stride);
++			if (auto* view = reinterpret_cast<MVKImageView*>(info->imageView)) { view->getImage()->ensureShaderWrite(); }
++		}
++	}
+ 	char* cpuBuffer = set->cpuBuffer + binding->cpuOffset;
+ 	writeDescriptorSetCPUBufferDispatch(layout, *binding, cpuBuffer, src, stride, type, start, count);
+ 	switch (layout->argBufMode()) {
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKImage.h b/MoltenVK/MoltenVK/GPUObjects/MVKImage.h
+index 45ddd3a..825ab9b 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKImage.h
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKImage.h
+@@ -18,6 +18,8 @@
+ 
+ #pragma once
+ 
++#include <atomic>
++
+ #include "MVKResource.h"
+ #include "MVKCommandResourceFactory.h"
+ #include "MVKSync.h"
+@@ -62,6 +64,9 @@ public:
+ 
+     ~MVKImagePlane();
+ 
++    /** Replaces a texture made without ShaderWrite with a copy that has it. */
++    void promoteToShaderWrite();
++
+ protected:
+ 	friend class MVKImageMemoryBinding;
+ 	friend MVKImage;
+@@ -93,6 +98,8 @@ protected:
+     std::unordered_map<NSUInteger, id<MTLTexture>> _mtlTextureViews;
+     MVKSmallVector<MVKImageSubresource, 1> _subresources;
+     HeapAllocation _heapAllocation;
++    // Textures replaced by promoteToShaderWrite(), kept for descriptors written before.
++    MVKSmallVector<id<MTLTexture>, 1> _retiredMTLTextures;
+ };
+ 
+ 
+@@ -333,6 +340,12 @@ public:
+ 	/** Returns whether the texture has the PixelFormatView usage flag, allowing it to be reinterpreted. */
+ 	inline bool hasPixelFormatView(uint32_t planeIndex) { return mvkIsAnyFlagEnabled(getMTLTexture(planeIndex).usage, MTLTextureUsagePixelFormatView); }
+ 
++	/**
++	 * Gives the image's textures the ShaderWrite usage before a first use as a storage image,
++	 * if they were made without it. See getMTLTextureUsage().
++	 */
++	void ensureShaderWrite();
++
+ 	/** Returns the Metal resource options for this image. */
+     MTLStorageMode getMTLStorageMode();
+ 
+@@ -402,6 +415,8 @@ protected:
+ 	bool _isLinearForAtomics;
+ 	bool _is2DViewOn3DImageCompatible = false;
+ 	bool _isBlockTexelViewCompatible = false;
++	bool _canDeferShaderWrite = false;
++	std::atomic<bool> _shaderWriteGranted{false};
+ };
+ 
+ 
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm b/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
+index 4579aa2..aaa6511 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
+@@ -214,6 +214,47 @@ static void mvkZeroNewRenderTarget(id<MTLTexture> tex, MVKPixelFormats* pixFmts)
+         [elem.second release];
+     }
+     _mtlTextureViews.clear();
++
++    for (id<MTLTexture> tex : _retiredMTLTextures) {
++        dev->removeResidency(tex);
++        live.remove(tex);
++        [tex release];
++    }
++    _retiredMTLTextures.clear();
++}
++
++// Replaces this plane's texture, made without ShaderWrite (see MVKImage::getMTLTextureUsage()),
++// with a copy that has it. The caller holds the image's lock and has waited for the device to
++// be idle, so no GPU work uses the old texture. The old texture and its views stay alive and
++// resident: descriptors written before still name them, and read what they held until the app
++// writes those descriptors again.
++void MVKImagePlane::promoteToShaderWrite() {
++	id<MTLTexture> old = _mtlTexture;
++	if ( !old || mvkIsAnyFlagEnabled(old.usage, MTLTextureUsageShaderWrite) ) { return; }
++
++	MTLTextureDescriptor* mtlTexDesc = newMTLTextureDescriptor();	// temp retain
++	id<MTLTexture> tex = [_image->getMTLDevice() newTextureWithDescriptor: mtlTexDesc];	// retained
++	[mtlTexDesc release];											// temp release
++	if ( !tex ) { return; }
++
++	@autoreleasepool {
++		static id<MTLCommandQueue> mtlCopyQueue = [_image->getMTLDevice() newCommandQueue];	// retained for the process
++		id<MTLCommandBuffer> mtlCmdBuff = [mtlCopyQueue commandBufferWithUnretainedReferences];
++		mtlCmdBuff.label = @"Give a texture ShaderWrite";
++		id<MTLBlitCommandEncoder> mtlBlitEnc = [mtlCmdBuff blitCommandEncoder];
++		[mtlBlitEnc copyFromTexture: old toTexture: tex];
++		[mtlBlitEnc endEncoding];
++		[mtlCmdBuff commit];
++		[mtlCmdBuff waitUntilCompleted];
++	}
++
++	_image->_device->makeResident(tex);
++	_image->_device->getLiveResources().add(tex);
++	_retiredMTLTextures.push_back(old);
++	for (auto& elem : _mtlTextureViews) { _retiredMTLTextures.push_back(elem.second); }
++	_mtlTextureViews.clear();
++	_mtlTexture = tex;
++	propagateDebugName();
+ }
+ 
+ // Returns a Metal texture descriptor constructed from the properties of this image.
+@@ -1242,9 +1283,41 @@ static MTLRegion getMTLRegion(const ImgRgn& imgRgn) {
+ 														   _isLinear || _isLinearForAtomics, needsReinterpretation, _hasExtendedUsage,
+ 														   _shouldSupportAtomics && getMetalFeatures().nativeTextureAtomics);
+ 
++	// ShaderWrite turns Apple's lossless compression off. An app may give an image the storage
++	// usage and never bind it as a storage image: Counter-Strike 2 does so with most of its
++	// full-screen targets, which then take 7% more GPU time a frame
++	// (docs/LOSSLESS_COMPRESSION_MEASUREMENT_2026-12-01.md). Such an image's own texture is made
++	// without ShaderWrite, and given it by ensureShaderWrite() before its first use as storage.
++	if (_canDeferShaderWrite && !_shaderWriteGranted.load(std::memory_order_acquire) &&
++		dvcMem && !dvcMem->getMTLHeap() && !dvcMem->_mtlTexture && !_memoryBindings[0]->_mtlTexelBuffer) {
++		mvkDisableFlags(mtlUsage, MTLTextureUsageShaderWrite);
++	}
++
+ 	return mtlUsage;
+ }
+ 
++void MVKImage::ensureShaderWrite() {
++	if ( !_canDeferShaderWrite || _shaderWriteGranted.load(std::memory_order_acquire) ) { return; }
++	{
++		lock_guard<mutex> lock(_lock);
++		if (_shaderWriteGranted.load(std::memory_order_relaxed)) { return; }
++		bool hasTexture = false;
++		for (auto* plane : _planes) { hasTexture = hasTexture || plane->_mtlTexture; }
++		if ( !hasTexture ) {
++			// Not made yet: it will be made with ShaderWrite.
++			_shaderWriteGranted.store(true, std::memory_order_release);
++			return;
++		}
++	}
++	// The GPU work that uses the textures made without ShaderWrite finishes first.
++	_device->waitIdle();
++	lock_guard<mutex> lock(_lock);
++	if (_shaderWriteGranted.load(std::memory_order_relaxed)) { return; }
++	_shaderWriteGranted.store(true, std::memory_order_release);
++	for (auto* plane : _planes) { plane->promoteToShaderWrite(); }
++	MVKLogInfo("Gave a %u x %u image of format %d ShaderWrite before its first use as a storage image.", _extent.width, _extent.height, _vkFormat);
++}
++
+ #pragma mark Construction
+ 
+ MVKImage::MVKImage(MVKDevice* device, const VkImageCreateInfo* pCreateInfo) : MVKVulkanAPIDeviceObject(device) {
+@@ -1366,6 +1439,18 @@ static MTLRegion getMTLRegion(const ImgRgn& imgRgn) {
+             memoryBinding->_byteAlignment = std::max(memoryBinding->_byteAlignment, _rowByteAlignment);
+         }
+     }
++
++	// See getMTLTextureUsage(). MVK_CONFIG_DEFER_SHADER_WRITE=0 turns it off.
++	static const bool deferShaderWrite = [] {
++		const char* setting = getenv("MVK_CONFIG_DEFER_SHADER_WRITE");
++		return !(setting && strcmp(setting, "0") == 0);
++	}();
++	_canDeferShaderWrite = (deferShaderWrite &&
++							mvkIsAnyFlagEnabled(getCombinedUsage(), VK_IMAGE_USAGE_STORAGE_BIT) &&
++							_samples == VK_SAMPLE_COUNT_1_BIT && !_isLinear && !_isAliasable &&
++							!_shouldSupportAtomics && !_isLinearForAtomics && _planes.size() == 1 &&
++							pCreateInfo->tiling == VK_IMAGE_TILING_OPTIMAL &&
++							!mvkIsAnyFlagEnabled(pCreateInfo->flags, VK_IMAGE_CREATE_SPARSE_BINDING_BIT));
+     _hasExpectedTexelSize = _hasChromaSubsampling || (pixFmts->getBytesPerBlock(_planes[0]->_mtlPixFmt) == pixFmts->getBytesPerBlock(_vkFormat));
+ 
+ 	if (pExtMemInfo) { initExternalMemory(pExtMemInfo->handleTypes); }

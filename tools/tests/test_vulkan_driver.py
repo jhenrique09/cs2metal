@@ -84,6 +84,27 @@ class BuildTests(unittest.TestCase):
         self.assertIn("+++ b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm", patch)
         self.assertIn("mtlFeatures |= 1 << 1;", patch)
 
+    def test_shader_write_waits_for_a_first_storage_binding(self) -> None:
+        # ShaderWrite costs Apple's lossless compression; the game gives most
+        # of its full-screen targets the storage usage and writes one of them
+        # (docs/LOSSLESS_COMPRESSION_MEASUREMENT_2026-12-01.md).
+        patch = (PATCHES / "shader-write-on-first-storage-use.patch").read_text()
+        self.assertIn("+++ b/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm", patch)
+        self.assertIn("+\t\tmvkDisableFlags(mtlUsage, MTLTextureUsageShaderWrite);", patch)
+        # The descriptor write that binds an image as storage gives it ShaderWrite first.
+        self.assertIn("+++ b/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.mm", patch)
+        self.assertIn("view->getImage()->ensureShaderWrite();", patch)
+        # The device is idle before the copy, and the old texture is kept.
+        self.assertIn("+\t_device->waitIdle();", patch)
+        self.assertIn("_retiredMTLTextures.push_back(old);", patch)
+        self.assertIn("MVK_CONFIG_DEFER_SHADER_WRITE", patch)
+        # The patches apply in name order; this one must sort between the other two.
+        names = sorted(p.name for p in PATCHES.glob("*.patch"))
+        self.assertEqual(
+            names,
+            ["invariant-position.patch", "shader-write-on-first-storage-use.patch", "zero-new-render-targets.patch"],
+        )
+
     def test_new_render_targets_are_cleared_to_zero(self) -> None:
         # An Apple GPU hands out a new texture holding magenta (NaN in float
         # formats); with FSR on the game samples past what it renders and drew a
