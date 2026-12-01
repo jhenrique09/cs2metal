@@ -1,0 +1,14 @@
+tools/process-probe is adapted from Recall's process probe and stall analysis
+(scripts/process_probe.c, scripts/analyze_process_stalls.py and
+scripts/hitch_capture.py at commit 9ded771, Recall 1.6.7), used under the
+Apache License, Version 2.0 (LICENSE-Apache-2.0 in this directory).
+
+Recall
+Copyright 2026 Joshua Asher Nelson
+
+Originally created by Joshua Asher Nelson.
+Original project: https://github.com/AsherJN/recall
+
+Changes for cs2metal: the counters read are the same; the sampler, the bounded
+stack capture, and the analysis were rewritten for cs2metal's host log, which
+names each present that came late.
