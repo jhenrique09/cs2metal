@@ -287,6 +287,16 @@ struct LaunchTests {
         #expect(off.environment["CS2METAL_ASYNC_PIPELINES"] == "0")
     }
 
+    @Test func aBackgroundStartIsNotBroughtForward() {
+        let tour = GameLauncher.plan(bundle: bundle, layout: layout, steam: steam,
+                                     options: LaunchOptions(online: false, background: true), base: [:])
+        #expect(tour.background)
+        #expect(tour.environment["CS2METAL_BACKGROUND"] == "1")
+        let play = GameLauncher.plan(bundle: bundle, layout: layout, steam: steam, options: LaunchOptions(), base: [:])
+        #expect(!play.background)
+        #expect(play.environment["CS2METAL_BACKGROUND"] == nil)
+    }
+
     @Test func anOfflineStartPassesInsecure() {
         let offline = GameLauncher.plan(bundle: bundle, layout: layout, steam: steam,
                                         options: LaunchOptions(online: false), base: [:])

@@ -110,9 +110,6 @@ final class AppModel {
     var steamStatus: SteamClient.Status = .notInstalled
     var steamRunning = false
     var shortcutAdded = false
-    /// Whether the record of the game's pipelines holds anything yet; until
-    /// then the home screen offers the map tour.
-    var pipelinesRecorded = true
     var addToSteamAtFinish = true
     /// Built for the snapshots of tools/package-app.sh: nothing starts by itself.
     var isSnapshot = false
@@ -176,7 +173,6 @@ final class AppModel {
 
     func refreshInstallation() {
         installation = Installation(layout: layout)
-        pipelinesRecorded = !bundle.hasShaderCache || MapTour.recorded(in: layout)
     }
 
     func setLanguage(_ language: AppLanguage) {
@@ -612,7 +608,8 @@ final class AppModel {
             try? Data().write(to: layout.consoleLog)
             let console = ConsoleLog(url: layout.consoleLog)
             let plan = GameLauncher.plan(bundle: bundle, layout: layout, steam: steamPaths, options: LaunchOptions(
-                online: false, extraArguments: MapTour.arguments(first: maps[0]), overlay: false, asyncPipelines: false))
+                online: false, extraArguments: MapTour.arguments(first: maps[0]), overlay: false, asyncPipelines: false,
+                background: true))
             game = try await GameLauncher.start(plan)
             var visited = 0
             for (index, map) in maps.enumerated() {

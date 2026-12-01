@@ -127,7 +127,6 @@ enum Snapshots {
             }),
             ("home-tour", { m in
                 ready(m)
-                m.pipelinesRecorded = false
                 m.activity = Activity(title: L("tour.title"), detail: L("tour.visiting", "de_inferno", 4, 11),
                                       fraction: 3.0 / 11, action: .cancel)
             }),

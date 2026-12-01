@@ -8,13 +8,17 @@ public struct LaunchPlan: Sendable, Equatable {
     public var environment: [String: String]
     public var log: URL
     public var online: Bool
+    /// The game runs in the background: it is not brought forward.
+    public var background: Bool
 
-    public init(hostApp: URL, arguments: [String], environment: [String: String], log: URL, online: Bool) {
+    public init(hostApp: URL, arguments: [String], environment: [String: String], log: URL, online: Bool,
+                background: Bool = false) {
         self.hostApp = hostApp
         self.arguments = arguments
         self.environment = environment
         self.log = log
         self.online = online
+        self.background = background
     }
 }
 
@@ -32,14 +36,18 @@ public struct LaunchOptions: Sendable, Equatable {
     /// A pipeline Metal must compile does not hold the frame: what it draws
     /// appears a few frames late, the first time (docs/ASYNC_PIPELINES_DECISION.md).
     public var asyncPipelines: Bool
+    /// The game runs silent in a small window behind the others, without the
+    /// focus, as the shader tour starts it (CS2METAL_BACKGROUND).
+    public var background: Bool
 
     public init(online: Bool = true, extraArguments: String = "", overlay: Bool = true, intro: Bool = false,
-                asyncPipelines: Bool = true) {
+                asyncPipelines: Bool = true, background: Bool = false) {
         self.online = online
         self.extraArguments = extraArguments
         self.overlay = overlay
         self.intro = intro
         self.asyncPipelines = asyncPipelines
+        self.background = background
     }
 }
 
@@ -57,6 +65,7 @@ public enum GameLauncher {
         environment["CS2METAL_STEAMCLIENT"] = steam.clientLibrary.path
         if !options.intro { environment["CS2METAL_NO_INTRO"] = "1" }
         environment["CS2METAL_ASYNC_PIPELINES"] = options.asyncPipelines ? "1" : "0"
+        if options.background { environment["CS2METAL_BACKGROUND"] = "1" }
         // The game records its pipelines, which the next start replays into
         // Metal's shader cache when that cannot be trusted (HostTools.prepareShaders).
         if bundle.hasShaderCache {
@@ -92,7 +101,7 @@ public enum GameLauncher {
         arguments += ["-condebug", "-nojoy"]
         arguments += splitArguments(options.extraArguments)
         return LaunchPlan(hostApp: bundle.hostApp, arguments: arguments,
-                          environment: environment, log: log, online: online)
+                          environment: environment, log: log, online: online, background: options.background)
     }
 
     /// Splits typed launch options on spaces, keeping quoted parts together.
@@ -189,7 +198,7 @@ public enum GameLauncher {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.arguments = plan.arguments
         configuration.environment = plan.environment
-        configuration.activates = true
+        configuration.activates = !plan.background
         configuration.createsNewApplicationInstance = true
         configuration.addsToRecentItems = false
         return try await NSWorkspace.shared.openApplication(at: plan.hostApp, configuration: configuration)

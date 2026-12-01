@@ -120,11 +120,8 @@
 "activity.shaders.skip" = "Pular";
 "shaders.skipped" = "Shaders não preparados: a primeira partida em cada mapa pode travar";
 "shaders.failed" = "Não foi possível preparar os shaders";
-"home.shaders" = "Shaders";
-"home.shaders.none" = "Ainda não gravados";
-"home.shaders.record" = "Gravar (cerca de %ld min)";
 "settings.shaders" = "Gravar shaders de todos os mapas";
-"settings.shaders.detail" = "Abre o jogo offline, com bots, uma vez em cada mapa, cerca de %ld minutos, para que a primeira partida em cada um não pare para compilar shaders. A janela do jogo abre e muda de mapa sozinha; deixe-a até fechar.";
+"settings.shaders.detail" = "Abre o jogo offline, com bots, uma vez em cada mapa, cerca de %ld minutos, dispara as armas e lança as granadas, para que a primeira partida em cada um não pare para compilar shaders. O jogo roda sem som numa janela pequena atrás das suas, sem tomar o teclado nem o mouse: você pode continuar usando o Mac. Ele fecha sozinho.";
 "settings.shaders.button" = "Gravar";
 "settings.asyncPipelines" = "Nunca parar por um shader novo";
 "settings.asyncPipelines.detail" = "Um shader visto pela primeira vez é compilado em segundo plano em vez de congelar o jogo: o que ele desenha aparece um instante depois, só na primeira vez. Desligado, o jogo espera cada shader novo, como nos outros Macs.";

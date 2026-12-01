@@ -121,11 +121,8 @@
 "activity.shaders.skip" = "Skip";
 "shaders.skipped" = "Shaders not prepared: the first match on a map may stutter";
 "shaders.failed" = "The shaders could not be prepared";
-"home.shaders" = "Shaders";
-"home.shaders.none" = "Not recorded yet";
-"home.shaders.record" = "Record (about %ld min)";
 "settings.shaders" = "Record shaders for every map";
-"settings.shaders.detail" = "Starts the game offline, with bots, once on each map, about %ld minutes, so that the first match on each does not stop to compile shaders. The game's window opens and moves by itself; leave it until it closes.";
+"settings.shaders.detail" = "Starts the game offline, with bots, once on each map, about %ld minutes, fires its weapons and throws its grenades, so that the first match on each does not stop to compile shaders. The game runs silent in a small window behind your others, without taking the keyboard or the mouse: you can go on using your Mac. It closes by itself.";
 "settings.shaders.button" = "Record";
 "settings.asyncPipelines" = "Never stop for a new shader";
 "settings.asyncPipelines.detail" = "A shader seen for the first time is compiled in the background instead of freezing the game: what it draws appears a moment late, the first time only. Turned off, the game waits for each new shader, as on other Macs.";

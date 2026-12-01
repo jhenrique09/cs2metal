@@ -53,12 +53,6 @@ public enum MapTour {
         "-netconport \(port) +map \(first)"
     }
 
-    /// Whether a record of the game's pipelines holds anything yet.
-    public static func recorded(in layout: Layout) -> Bool {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: layout.pipelines.path)) ?? []
-        return names.contains { $0.hasPrefix("cs2.") && $0.hasSuffix(".foz") }
-    }
-
     /// About how long a tour of `count` maps takes, in minutes.
     public static func minutes(_ count: Int) -> Int {
         // A map loads in about 25 s at the start and 5 to 10 s after (three

@@ -63,9 +63,16 @@ what is drawn and needs a decision of its own.
    the host's bundle, with its progress on screen ("Preparing shaders"). It
    starts on its own after an update of the app or of macOS. It can be skipped;
    an online start while the record is not replayed asks first.
-4. **A first record is offered.** While the record is empty, the app's home
-   screen offers to record it, and its settings offer it at any time: the
-   game starts offline (`-insecure`) without the Steam overlay, and the app
+4. **A first record is offered.** The app's settings offer to record it, by
+   the owner's choice of 1 December 2026 there only: the game starts offline
+   (`-insecure`) without the Steam overlay and in the background
+   (`CS2METAL_BACKGROUND=1`): not brought forward, without the focus (so
+   muted by the game itself), in a 640 by 360 window behind the others, with
+   App Nap held off; the owner's video settings are not changed. The game
+   then renders at the window's size with the same formats and multisampling,
+   and the pipelines are the same: on de_mirage a foreground tour right after
+   a background one found 2 pipelines the background one had not, of about
+   330. The app
    takes it to each bomb and hostage map installed, with bots, through the
    engine's remote console on the loopback interface (`-netconport`), and
    quits it. On each map the player joins a team, is given and fires five
