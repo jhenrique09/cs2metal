@@ -35,9 +35,12 @@ policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) for this one case.
 1. **The bridge creates graphics pipelines on workers.** The host's
    `vkCreateGraphicsPipelines` copies each description whole, with everything
    it points to, and hands it to one of four workers, which create it through
-   the Vulkan loader without a pipeline cache. The game waits up to 20 ms:
-   long enough for any pipeline Metal's cache holds (about a millisecond),
-   which the game then gets as before.
+   the Vulkan loader without a pipeline cache. While no other pipeline is
+   compiling, the game waits up to 20 ms: long enough for any pipeline Metal's
+   cache holds (about a millisecond), which the game then gets as before.
+   While workers are compiling, it does not wait: a renderer reaching new
+   parts of a map creates pipelines by the hundred, and 20 ms for each held
+   presents up to 4.6 s apart in the first measurement.
 2. **Past the wait, the game gets a stand-in.** The stand-in is a handle of the
    host's own. Binding it binds its pipeline once a worker has made it. While
    that pipeline compiles, nothing is bound and the command buffer's draws
@@ -61,14 +64,19 @@ policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) for this one case.
 ## Consequences
 
 - **Measured** on 1 December 2026, offline on de_inferno with both caches
-  emptied, the worst case: the game's longest frames were 104 and 112 ms,
-  where the same boot without it had a frame of 1.3 s and presents up to 19 s
-  apart ([measurement](SHADER_CACHE_MEASUREMENT_2026-11-30.md) for the latter).
-  250 pipelines were left to the workers, which took about 73 s to make them.
-  Presents 1 to 5 s apart remained in the first seconds of the match, while
-  the game's own frames stayed short: what held them was not a pipeline
-  creation, and is not known. Two workers at the utility class instead of
-  four held presents as long and took 101 s.
+  emptied, the worst case. Without it, the same boot had a game frame of
+  1.3 s and presents up to 19 s apart
+  ([measurement](SHADER_CACHE_MEASUREMENT_2026-11-30.md)). With it, the
+  game's longest frames were 101 to 123 ms in five boots, about 250
+  pipelines were left to the workers, which made them in 66 to 75 s, and the
+  presents furthest apart after the match started were 1.7, 1.8, and 0.7 s
+  apart. Boots with both caches warm, which compile nothing, have the same
+  three: 1.7, 1.0, and 0.7 s, at the same moments (as the map's loading ends,
+  and as the player joins a team). What is left is not shader compiling.
+  Workers at the utility class held the game's own compute pipelines as long
+  and took 101 to 105 s, and were left out. One boot sampled by `sample`,
+  which suspends the process repeatedly, lost the GPU device to a GPU
+  timeout; no boot without it did.
 - A first match no longer stops for pipelines Metal must compile. What they
   draw appears a few frames late, the first time only: a weapon, a wall, or a
   player model may be missing for a moment, and a smoke grenade's cloud too.

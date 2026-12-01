@@ -210,8 +210,16 @@ pub(crate) fn call(id: u64, regs: *mut u64, xmm: *mut u128) {
             unsafe { std::ptr::read_unaligned(sp as *const u64) }
         );
     }
+    let slow = slow_calls();
+    let started = slow.map(|_| std::time::Instant::now());
     // SAFETY: address is the native function this entry was made for.
     let (r0, r1, v0, v1) = unsafe { native_call(address, &ints, &floats) };
+    if let (Some(limit), Some(started)) = (slow, started) {
+        let took = started.elapsed();
+        if took >= limit {
+            report_slow(address, took);
+        }
+    }
     if traced {
         eprintln!("cs2metal:   = {r0:#x}");
     }
@@ -224,6 +232,40 @@ pub(crate) fn call(id: u64, regs: *mut u64, xmm: *mut u128) {
     gpr[reg::RDX] = r1;
     vec[0] = v0;
     vec[1] = v1;
+}
+
+/// `CS2METAL_SLOW_CALLS=<ms>`: name every host call that takes at least that
+/// long, with the thread that made it and the time of day, to find what holds
+/// a frame. Off by default: it reads the clock twice a call.
+fn slow_calls() -> Option<std::time::Duration> {
+    static LIMIT: std::sync::OnceLock<Option<std::time::Duration>> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        std::env::var("CS2METAL_SLOW_CALLS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(std::time::Duration::from_millis)
+    })
+}
+
+fn report_slow(address: u64, took: std::time::Duration) {
+    let mut thread = [0 as libc::c_char; 64];
+    // SAFETY: the calling thread's own name, into a buffer of that size.
+    unsafe { libc::pthread_getname_np(libc::pthread_self(), thread.as_mut_ptr(), thread.len()) };
+    // SAFETY: pthread_getname_np leaves a NUL-terminated string.
+    let thread = unsafe { std::ffi::CStr::from_ptr(thread.as_ptr()) }
+        .to_string_lossy()
+        .into_owned();
+    let clock = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    eprintln!(
+        "cs2metal: slow host call {} took {} ms on thread '{}', ended at {}.{:03} (Unix time)",
+        name(address),
+        took.as_millis(),
+        thread,
+        clock / 1000,
+        clock % 1000
+    );
 }
 
 /// The trampolines made for guest functions handed to native code, by guest

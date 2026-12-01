@@ -22,9 +22,12 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
-/// How long the game waits for a worker before it gets a stand-in. A pipeline
-/// Metal's cache holds takes about a millisecond; one Metal compiles, 50 ms to
-/// over a second.
+/// How long the game waits for a worker before it gets a stand-in, while no
+/// other pipeline is left to the workers. A pipeline Metal's cache holds takes
+/// about a millisecond; one Metal compiles, 50 ms to over a second. While
+/// workers are busy the game does not wait at all: a renderer reaching a new
+/// part of a map creates pipelines by the hundred, and waiting 20 ms for each
+/// held its frames for seconds (1 December 2026).
 pub(crate) const WAIT: Duration = Duration::from_millis(20);
 /// Workers creating pipelines at once. Two at the utility class, measured
 /// beside four at the game's own class on 1 December 2026, held presents as
@@ -348,6 +351,8 @@ enum Pipeline {
 static STAND_INS: Mutex<Option<HashMap<u64, Pipeline>>> = Mutex::new(None);
 /// How many stand-ins exist: binds look a pipeline up only when any does.
 static LIVE: AtomicUsize = AtomicUsize::new(0);
+/// How many stand-ins' pipelines are still compiling.
+static COMPILING: AtomicUsize = AtomicUsize::new(0);
 /// The command buffers whose bound pipeline is still compiling: their draws
 /// are left out.
 static SKIPPING: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
@@ -398,6 +403,7 @@ fn run(job: Job) {
     let Ok(mut slot) = lock.lock() else { return };
     slot.made = Some((result, pipeline));
     if let Some(stand_in) = slot.stand_in {
+        COMPILING.fetch_sub(1, Ordering::AcqRel);
         crate::pipelines::compiled_late(started.elapsed());
         let mut table = STAND_INS.lock().ok();
         let entry = table
@@ -462,13 +468,19 @@ pub(crate) fn create(device: u64, create: u64, destroy: u64, info: Owned) -> Opt
     workers().lock().ok()?.send(job).ok()?;
     let (lock, done) = &*slot;
     let guard = lock.lock().ok()?;
+    let wait = if COMPILING.load(Ordering::Acquire) == 0 {
+        WAIT
+    } else {
+        Duration::ZERO
+    };
     let (mut guard, _) = done
-        .wait_timeout_while(guard, WAIT, |s| s.made.is_none())
+        .wait_timeout_while(guard, wait, |s| s.made.is_none())
         .ok()?;
     if let Some(made) = guard.made {
         return Some(made);
     }
     let stand_in = new_stand_in();
+    COMPILING.fetch_add(1, Ordering::AcqRel);
     guard.stand_in = Some(stand_in);
     if let Ok(mut table) = STAND_INS.lock() {
         table
