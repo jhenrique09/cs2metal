@@ -1524,6 +1524,7 @@ const WINDOW_FULLSCREEN: u64 = 0x1;
 const WINDOW_HIDDEN: u64 = 0x8;
 const WINDOW_BORDERLESS: u64 = 0x10;
 const WINDOW_MINIMIZED: u64 = 0x40;
+const WINDOW_NOT_FOCUSABLE: u64 = 0x8000_0000;
 
 /// Whether a window with these flags and this size takes its whole display: it
 /// is shown, and either SDL holds it full screen or it has no border and is as
@@ -1551,7 +1552,8 @@ fn fit_screen(window: u64) {
         real("SDL_GetDisplayForWindow"),
         real("SDL_GetDisplayBounds"),
     );
-    if window == 0 || flags == 0 || size == 0 || display == 0 || bounds == 0 {
+    // A background window never takes the screen.
+    if window == 0 || flags == 0 || size == 0 || display == 0 || bounds == 0 || background() {
         return;
     }
     // SAFETY: the host library's functions of these names.
@@ -1606,6 +1608,11 @@ macro_rules! fitted {
             if f == 0 {
                 return 0;
             }
+            // In the background the window keeps its small size and place:
+            // the game is told it got what it asked for.
+            if background() && keeps_in_background($name) {
+                return 1;
+            }
             // SAFETY: the host library's function of that name; the ABI
             // ignores arguments it does not take.
             let f = unsafe { std::mem::transmute::<usize, extern "C" fn(u64, u64, u64) -> u64>(f) };
@@ -1643,6 +1650,17 @@ fn trace_window_change(name: &str, window: u64, b: u64, c: u64, result: u64) {
     );
 }
 
+/// The window calls a background window answers without making.
+fn keeps_in_background(name: &str) -> bool {
+    matches!(
+        name,
+        "SDL_SetWindowSize"
+            | "SDL_SetWindowPosition"
+            | "SDL_SetWindowFullscreen"
+            | "SDL_SetWindowFullscreenMode"
+    )
+}
+
 fitted!(fitted_set_size, "SDL_SetWindowSize");
 fitted!(fitted_set_position, "SDL_SetWindowPosition");
 fitted!(fitted_set_bordered, "SDL_SetWindowBordered");
@@ -1662,10 +1680,18 @@ macro_rules! shown {
             if f == 0 {
                 return 0;
             }
+            // In the background the window is never raised, and goes back
+            // behind the others when shown.
+            if background() && $name == "SDL_RaiseWindow" {
+                return 1;
+            }
             // SAFETY: the host library's function of that name; the ABI
             // ignores arguments it does not take.
             let f = unsafe { std::mem::transmute::<usize, extern "C" fn(u64, u64, u64) -> u64>(f) };
             let result = f(window, b, c);
+            if background() {
+                order_back(window);
+            }
             commit_layers();
             if tracing() {
                 let callers = guest_callers();
@@ -1748,13 +1774,18 @@ extern "C" fn create_window_with_properties(props: u32) -> u64 {
     if f == 0 {
         return 0;
     }
+    if background() {
+        shrink_for_background(props);
+    }
     // SAFETY: the host library's SDL_CreateWindowWithProperties.
     let f: extern "C" fn(u32) -> u64 = unsafe { std::mem::transmute(f) };
     let window = f(props);
     name_window(window);
     WINDOW.store(window, std::sync::atomic::Ordering::Relaxed);
     let raise = real("SDL_RaiseWindow");
-    if window != 0 && raise != 0 {
+    if background() {
+        order_back(window);
+    } else if window != 0 && raise != 0 {
         // SAFETY: the host library's SDL_RaiseWindow, on the window just made.
         let raise: extern "C" fn(u64) -> bool = unsafe { std::mem::transmute(raise) };
         raise(window);
@@ -1828,6 +1859,168 @@ fn keep_window_on_focus_loss() {
     if std::env::var_os(HINT).is_none() {
         // SAFETY: the host environment; the guest's is separate.
         unsafe { std::env::set_var(HINT, "0") };
+    }
+}
+
+// --- In the background -------------------------------------------------------------
+
+/// Whether the game runs in the background (`CS2METAL_BACKGROUND=1`), as the
+/// app's shader tour starts it (docs/SHADER_CACHE_DECISION.md): it does not
+/// take the focus or a place in the Dock, its window stays small, out of full
+/// screen, and behind the other windows, and macOS does not slow it down for
+/// being out of sight. What it draws and records is what it would in front:
+/// the pipelines do not depend on the window's size. Without the focus the
+/// game mutes its own sound.
+pub(crate) fn background() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("CS2METAL_BACKGROUND").is_ok_and(|v| v == "1"))
+}
+
+/// The background window's size, in points.
+const BACKGROUND_SIZE: (i64, i64) = (640, 360);
+
+/// SDL as a background application, and no App Nap, when the game runs in
+/// the background.
+fn run_in_background() {
+    if !background() {
+        return;
+    }
+    // SAFETY: the host environment, before host SDL starts; the guest's is
+    // separate.
+    unsafe { std::env::set_var("SDL_MAC_BACKGROUND_APP", "1") };
+    keep_awake();
+}
+
+/// `[[NSProcessInfo processInfo] beginActivityWithOptions:reason:]`, kept for
+/// the life of the process: user-initiated and latency-critical work, which
+/// App Nap leaves alone, letting the display sleep.
+fn keep_awake() {
+    /// `NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical`.
+    const OPTIONS: u64 = 0x00ff_ffff | 0xff_0000_0000;
+    // SAFETY: the Objective-C runtime's lookups by name, and messages with the
+    // signatures Foundation declares for them: a class message returning the
+    // process object, a string made from a C string, and the activity, which
+    // is retained so that it outlives every autorelease pool.
+    unsafe {
+        let send = objc_msgSend as *const ();
+        let get = std::mem::transmute::<
+            *const (),
+            extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void,
+        >(send);
+        let make = std::mem::transmute::<
+            *const (),
+            extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void,
+        >(send);
+        let begin = std::mem::transmute::<
+            *const (),
+            extern "C" fn(*mut c_void, *mut c_void, u64, *mut c_void) -> *mut c_void,
+        >(send);
+        let info_class = objc_getClass(c"NSProcessInfo".as_ptr());
+        let string_class = objc_getClass(c"NSString".as_ptr());
+        if info_class.is_null() || string_class.is_null() {
+            return;
+        }
+        let info = get(info_class, sel_registerName(c"processInfo".as_ptr()));
+        let reason = make(
+            string_class,
+            sel_registerName(c"stringWithUTF8String:".as_ptr()),
+            c"Recording the game's shaders".as_ptr(),
+        );
+        if info.is_null() || reason.is_null() {
+            return;
+        }
+        let activity = begin(
+            info,
+            sel_registerName(c"beginActivityWithOptions:reason:".as_ptr()),
+            OPTIONS,
+            reason,
+        );
+        if !activity.is_null() {
+            get(activity, sel_registerName(c"retain".as_ptr()));
+        }
+    }
+}
+
+/// Puts the game's window behind every other window, on the main thread.
+fn order_back(window: u64) {
+    // SAFETY: pthread_main_np has no preconditions.
+    if window == 0 || unsafe { libc::pthread_main_np() } == 0 {
+        return;
+    }
+    let (properties, pointer) = (
+        real("SDL_GetWindowProperties"),
+        real("SDL_GetPointerProperty"),
+    );
+    if properties == 0 || pointer == 0 {
+        return;
+    }
+    // SAFETY: the host library's functions of these names; the property is
+    // the window's NSWindow, which takes orderBack: with any sender.
+    unsafe {
+        let properties = std::mem::transmute::<usize, extern "C" fn(u64) -> u32>(properties);
+        let pointer = std::mem::transmute::<
+            usize,
+            extern "C" fn(u32, *const c_char, *mut c_void) -> *mut c_void,
+        >(pointer);
+        let ns_window = pointer(
+            properties(window),
+            c"SDL.window.cocoa.window".as_ptr(),
+            std::ptr::null_mut(),
+        );
+        if ns_window.is_null() {
+            return;
+        }
+        let order = std::mem::transmute::<
+            *const (),
+            extern "C" fn(*mut c_void, *mut c_void, *mut c_void),
+        >(objc_msgSend as *const ());
+        order(
+            ns_window,
+            sel_registerName(c"orderBack:".as_ptr()),
+            std::ptr::null_mut(),
+        );
+    }
+}
+
+/// The creation properties of a background window: small, out of full
+/// screen, not to be focused. The game asks for full screen in the window's
+/// flags, which SDL reads before the separate properties, so the flag is
+/// taken out of them.
+fn shrink_for_background(props: u32) {
+    let (number, boolean, get) = (
+        real("SDL_SetNumberProperty"),
+        real("SDL_SetBooleanProperty"),
+        real("SDL_GetNumberProperty"),
+    );
+    if number == 0 || boolean == 0 || get == 0 {
+        return;
+    }
+    // SAFETY: the host library's functions of these names, on the properties
+    // the game made for its window.
+    unsafe {
+        let number =
+            std::mem::transmute::<usize, extern "C" fn(u32, *const c_char, i64) -> bool>(number);
+        let boolean =
+            std::mem::transmute::<usize, extern "C" fn(u32, *const c_char, bool) -> bool>(boolean);
+        let get = std::mem::transmute::<usize, extern "C" fn(u32, *const c_char, i64) -> i64>(get);
+        let flags = get(props, c"SDL.window.create.flags".as_ptr(), 0);
+        number(
+            props,
+            c"SDL.window.create.flags".as_ptr(),
+            (flags & !(WINDOW_FULLSCREEN as i64)) | WINDOW_NOT_FOCUSABLE as i64,
+        );
+        number(
+            props,
+            c"SDL.window.create.width".as_ptr(),
+            BACKGROUND_SIZE.0,
+        );
+        number(
+            props,
+            c"SDL.window.create.height".as_ptr(),
+            BACKGROUND_SIZE.1,
+        );
+        boolean(props, c"SDL.window.create.fullscreen".as_ptr(), false);
+        boolean(props, c"SDL.window.create.focusable".as_ptr(), false);
     }
 }
 
@@ -1985,6 +2178,7 @@ pub(crate) fn bind(table: u64, names: u64, count: u64) -> i64 {
     prepare_vulkan_environment();
     keep_window_on_focus_loss();
     no_fullscreen_spaces();
+    run_in_background();
     quit_on_signals();
     let mut bridge = match Bridge::new() {
         Ok(b) => b,
