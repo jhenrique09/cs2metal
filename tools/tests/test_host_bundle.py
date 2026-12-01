@@ -13,17 +13,61 @@ SCRIPT = Path(__file__).resolve().parents[1] / "host-bundle.sh"
 
 
 class HostBundleTests(unittest.TestCase):
-    def bundle(self, root: Path, *extra: str) -> tuple[Path, subprocess.CompletedProcess[str]]:
+    def bundle(
+        self, root: Path, *extra: str, fossilize: Path | None = None
+    ) -> tuple[Path, subprocess.CompletedProcess[str]]:
         program = root / "built"
         program.write_text("#!/bin/sh\necho host \"$@\"\n")
         app = root / "bin" / "cs2metal.app"
+        # A home of its own, where no Fossilize was built, unless one is given.
+        env = {k: v for k, v in os.environ.items() if k != "CS2METAL_FOSSILIZE_DIR"}
+        env["HOME"] = str(root)
+        if fossilize is not None:
+            env["CS2METAL_FOSSILIZE_DIR"] = str(fossilize)
         done = subprocess.run(
             [str(SCRIPT), str(app), str(program), *extra],
             capture_output=True,
             text=True,
             check=False,
+            env=env,
         )
         return app, done
+
+    @staticmethod
+    def fake_fossilize(root: Path) -> Path:
+        lib = root / "fossilize"
+        lib.mkdir()
+        for tool in ("fossilize-replay", "fossilize-merge-db"):
+            (lib / tool).write_text(f"#!/bin/sh\necho {tool}\n")
+        (lib / "libVkLayer_fossilize.dylib").write_bytes(b"layer")
+        (lib / "VkLayer_fossilize.json").write_text(
+            '{"layer": {"name": "VK_LAYER_fossilize", "library_path": "./libVkLayer_fossilize.dylib"}}'
+        )
+        (lib / "LICENSE").write_text("MIT")
+        return lib
+
+    def test_fossilize_goes_beside_the_host_with_its_layer(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            app, done = self.bundle(Path(root), fossilize=self.fake_fossilize(Path(root)))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            macos = app / "Contents" / "MacOS"
+            self.assertEqual(
+                sorted(p.name for p in macos.iterdir()),
+                ["cs2metal", "fossilize-merge-db", "fossilize-replay"],
+            )
+            out = subprocess.run([str(macos / "fossilize-replay")], capture_output=True, text=True, check=True)
+            self.assertEqual(out.stdout, "fossilize-replay\n")
+            layer = app / "Contents" / "Frameworks" / "libVkLayer_fossilize.dylib"
+            self.assertEqual(layer.read_bytes(), b"layer")
+            manifest = app / "Contents" / "Resources" / "vulkan" / "explicit_layer.d" / "VkLayer_fossilize.json"
+            self.assertIn('"library_path": "../../../Frameworks/libVkLayer_fossilize.dylib"', manifest.read_text())
+            self.assertEqual((manifest.parent / "../../../Frameworks/libVkLayer_fossilize.dylib").resolve(), layer.resolve())
+
+    def test_a_named_fossilize_that_is_missing_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            _, done = self.bundle(Path(root), fossilize=Path(root) / "absent")
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("no Fossilize", done.stderr)
 
     def test_the_bundle_declares_a_game_that_supports_game_mode(self) -> None:
         with tempfile.TemporaryDirectory() as root:

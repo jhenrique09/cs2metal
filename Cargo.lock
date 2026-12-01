@@ -153,6 +153,7 @@ dependencies = [
  "cs2metal-integrity",
  "cs2metal-inventory",
  "cs2metal-linux",
+ "cs2metal-shadercache",
  "cs2metal-shimgen",
  "cs2metal-vulkan",
  "serde_json",
@@ -217,6 +218,16 @@ dependencies = [
  "cs2metal-codescan",
  "cs2metal-elf",
  "libc",
+ "tempfile",
+]
+
+[[package]]
+name = "cs2metal-shadercache"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
  "tempfile",
 ]
 

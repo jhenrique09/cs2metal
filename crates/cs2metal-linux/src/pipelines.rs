@@ -89,6 +89,24 @@ fn prepare_once() {
                 eprintln!("cs2metal: pipelines are not recorded: {cache}: {e}");
                 return;
             }
+            // Held until the process ends: no merge or replay touches the
+            // record while this session may write to it.
+            match lock(Path::new(&cache), Lock::Shared) {
+                Ok(Some(file)) => {
+                    static HELD: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+                    let _ = HELD.set(file);
+                }
+                Ok(None) => {
+                    eprintln!(
+                        "cs2metal: pipelines are not recorded: the record is being merged or replayed"
+                    );
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("cs2metal: pipelines are not recorded: {cache}: {e}");
+                    return;
+                }
+            }
             for (name, value) in vars {
                 // SAFETY: the host environment, before any thread reads it;
                 // the guest's is separate.
@@ -97,6 +115,43 @@ fn prepare_once() {
             eprintln!("cs2metal: recording pipelines into {cache}");
         }
         Err(why) => eprintln!("cs2metal: pipelines are not recorded: {why}"),
+    }
+}
+
+/// How the record's lock is taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lock {
+    /// By each session that records; sessions do not exclude each other.
+    Shared,
+    /// By a merge or a replay, which no session may run beside.
+    Exclusive,
+}
+
+/// The lock file in a record's directory.
+pub const LOCK_FILE: &str = ".lock";
+
+/// Takes the record's lock without waiting: the open lock file, held until it
+/// is closed, or `None` when the other kind is held.
+pub fn lock(dir: &Path, how: Lock) -> std::io::Result<Option<std::fs::File>> {
+    use std::os::fd::AsRawFd;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(LOCK_FILE))?;
+    let operation = match how {
+        Lock::Shared => libc::LOCK_SH,
+        Lock::Exclusive => libc::LOCK_EX,
+    } | libc::LOCK_NB;
+    // SAFETY: flock on a descriptor this function owns.
+    if unsafe { libc::flock(file.as_raw_fd(), operation) } == 0 {
+        return Ok(Some(file));
+    }
+    let error = std::io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::EWOULDBLOCK) {
+        Ok(None)
+    } else {
+        Err(error)
     }
 }
 
@@ -124,6 +179,21 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn sessions_share_the_lock_and_a_merge_excludes_them() {
+        let dir = Dir::new("lock", false);
+        let one = lock(dir.path(), Lock::Shared).expect("lock").expect("held");
+        let two = lock(dir.path(), Lock::Shared).expect("lock").expect("held");
+        assert!(lock(dir.path(), Lock::Exclusive).expect("lock").is_none());
+        drop((one, two));
+        let merge = lock(dir.path(), Lock::Exclusive)
+            .expect("lock")
+            .expect("held");
+        assert!(lock(dir.path(), Lock::Shared).expect("lock").is_none());
+        drop(merge);
+        assert!(lock(dir.path(), Lock::Shared).expect("lock").is_some());
     }
 
     #[test]

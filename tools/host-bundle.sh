@@ -26,6 +26,13 @@
 #
 # The microphone line is what macOS shows when the game first asks for the
 # microphone, for voice chat; an application without one is refused it.
+#
+# When Fossilize is built (CS2METAL_FOSSILIZE_DIR, by default where
+# tools/fossilize-build.sh puts it), the bundle also gets what the shader cache
+# needs (docs/SHADER_CACHE_DECISION.md): the replayer and the merger beside the
+# host, because Metal files a replay's work under the identifier of the bundle
+# the replayer runs from, and the capture layer, with its manifest in
+# Contents/Resources/vulkan/explicit_layer.d, for CS2METAL_PIPELINE_LAYER.
 set -euo pipefail
 
 app="${1:?usage: host-bundle.sh <bundle.app> <host-program> [<version> [<identifier>]]}"
@@ -64,5 +71,23 @@ cat > "$app/Contents/Info.plist.new" << PLIST
 </plist>
 PLIST
 mv "$app/Contents/Info.plist.new" "$app/Contents/Info.plist"
+
+fossilize="${CS2METAL_FOSSILIZE_DIR:-$HOME/cs2-metal/src/fossilize-pinned/lib}"
+if [ -f "$fossilize/libVkLayer_fossilize.dylib" ]; then
+    for tool in fossilize-replay fossilize-merge-db; do
+        cp "$fossilize/$tool" "$app/Contents/MacOS/$tool.new"
+        chmod 755 "$app/Contents/MacOS/$tool.new"
+        mv "$app/Contents/MacOS/$tool.new" "$app/Contents/MacOS/$tool"
+    done
+    mkdir -p "$app/Contents/Frameworks" "$app/Contents/Resources/vulkan/explicit_layer.d"
+    cp "$fossilize/libVkLayer_fossilize.dylib" "$app/Contents/Frameworks/libVkLayer_fossilize.dylib.new"
+    mv "$app/Contents/Frameworks/libVkLayer_fossilize.dylib.new" "$app/Contents/Frameworks/libVkLayer_fossilize.dylib"
+    sed -e 's|"library_path": *"[^"]*"|"library_path": "../../../Frameworks/libVkLayer_fossilize.dylib"|' \
+        "$fossilize/VkLayer_fossilize.json" > "$app/Contents/Resources/vulkan/explicit_layer.d/VkLayer_fossilize.json"
+    [ -f "$fossilize/LICENSE" ] && cp "$fossilize/LICENSE" "$app/Contents/Resources/vulkan/Fossilize-LICENSE.txt"
+elif [ -n "${CS2METAL_FOSSILIZE_DIR:-}" ]; then
+    echo "host-bundle: no Fossilize in $fossilize (tools/fossilize-build.sh)" >&2
+    exit 1
+fi
 # Makes Launch Services read the bundle again.
 touch "$app"

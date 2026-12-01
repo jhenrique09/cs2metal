@@ -14,6 +14,7 @@ cs2metal-elf.workspace = true
 cs2metal-integrity.workspace = true
 cs2metal-inventory.workspace = true
 cs2metal-linux.workspace = true
+cs2metal-shadercache.workspace = true
 cs2metal-shimgen.workspace = true
 cs2metal-vulkan.workspace = true
 serde_json.workspace = true

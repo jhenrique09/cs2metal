@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand};
+
+mod shaders;
 use cs2metal_elf::{Elf, consts};
 use cs2metal_integrity::{Baseline, Mode};
 
@@ -123,6 +125,12 @@ enum Command {
     Vulkan {
         #[command(subcommand)]
         action: VulkanAction,
+    },
+    /// The record of the game's pipelines, and its replay into Metal's shader
+    /// cache before a match. Runs from inside the host's bundle.
+    Shaders {
+        #[command(subcommand)]
+        action: shaders::ShadersAction,
     },
 }
 
@@ -305,6 +313,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         }
         Command::Baseline { action } => baseline(action),
         Command::Vulkan { action } => vulkan(action),
+        Command::Shaders { action } => shaders::run(action),
         Command::Run {
             game_dir,
             runtime_dir,
