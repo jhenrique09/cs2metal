@@ -30,6 +30,9 @@ newer MoltenVK than the SDK's" of [future work](FUTURE_WORK.md).
   ([measurement](KOSMICKRISP_X86_64_MEASUREMENT_2026-11-27.md)). MoltenVK's main
   branch was level with 1.4.2
   ([measurement](MOLTENVK_MAIN_AND_SETTINGS_MEASUREMENT_2026-11-28.md)).
+  Measured on the native host after this decision, the SDK's KosmicKrisp
+  stopped presenting within a minute in three boots of three
+  ([measurement](KOSMICKRISP_NATIVE_MEASUREMENT_2026-11-30.md)).
 - **Which of the 58 commits between the two mends it was not found.** The
   likeliest is `cbe49791`, which makes a shader converted for one arrangement
   of descriptor sets no longer serve a pipeline with another. (INFERRED)
