@@ -2,7 +2,7 @@
 """Out-of-process counters of the game while it runs, and what they say about
 each pause between presents.
 
-    tools/process-probe/process_probe.py record --match 'MacOS/cs2metal run' --out probe.csv
+    tools/process-probe/process_probe.py record --match 'MacOS/cs2 run' --out probe.csv
         [--interval 0.025] [--stacks DIR] [--stack-trigger FILE]
     tools/process-probe/process_probe.py analyze --probe probe.csv --log host.err [--json out.json]
 

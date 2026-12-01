@@ -14,7 +14,7 @@ Distributing the built app is the owner's
 ## The host
 
 The app carries only the native host: arm64, with FEXCore as its CPU
-([native host](NATIVE_HOST.md)), in `Contents/Helpers/cs2metal.app` with the
+([native host](NATIVE_HOST.md)), in `Contents/Helpers/Counter-Strike 2.app` with the
 identifier `local.cs2metal.native`. It needs no Rosetta, and the libraries it
 loads (SDL 3, the Vulkan loader, MoltenVK) are carried as arm64 only.
 

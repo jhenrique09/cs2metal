@@ -2,8 +2,8 @@
 #
 # Everything outside the checkout lives under one directory, ~/cs2-metal:
 #
-#   bin/    the host program (inside cs2metal.app), the guest's C library and
-#           shims, and these scripts
+#   bin/    the host program (inside "Counter-Strike 2.app"), the guest's C
+#           library and shims, and these scripts
 #   data/   steamcmd, the game, what the game writes, the C++ runtime, the baseline
 #   logs/   one log per session
 #   src/    what is fetched and built from source: FEXCore, MoltenVK, Fossilize
@@ -17,8 +17,8 @@ logs_dir="$CS2METAL_HOME/logs"
 
 # The host program lives in an application bundle, whose Info.plist is what
 # tells macOS that it is a game (host-bundle.sh).
-host_app="$bin_dir/cs2metal.app"
-host_bin="$host_app/Contents/MacOS/cs2metal"
+host_app="$bin_dir/Counter-Strike 2.app"
+host_bin="$host_app/Contents/MacOS/cs2"
 guest_dir="$bin_dir/guest"
 game_dir="$data_dir/cs2-linux"
 overlay_dir="$data_dir/cs2-linux.overlay"
@@ -59,7 +59,7 @@ fail() {
 steam_running() { pgrep -f "Steam.AppBundle/Steam/Contents/MacOS/steam_osx" > /dev/null; }
 # A game is a host running `run`: other uses of the program (`exec`, `baseline`,
 # `inspect`) are not, and a stuck one of those must not keep the game from starting.
-game_running() { pgrep -f "cs2metal run --game-dir" > /dev/null; }
+game_running() { pgrep -f "/(cs2|cs2metal) run --game-dir" > /dev/null; }
 
 # Converts the game's own icon, a 512-pixel bitmap in the installation, into
 # the .icns file named, in the sizes one holds. Nothing of Valve's is shipped

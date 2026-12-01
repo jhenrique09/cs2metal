@@ -91,8 +91,8 @@ if [ "$native" = 1 ]; then
         fail "the native host is not built: run tools/fex-build.sh, then cargo build --release -p cs2metal"
     # In a bundle of its own, so that macOS offers it Game Mode and Metal keeps
     # its shader cache apart from every other program's (host-bundle.sh).
-    native_app="$here/target/release/cs2metal-native.app"
-    host_bin="$native_app/Contents/MacOS/cs2metal"
+    native_app="$here/target/release/native/Counter-Strike 2.app"
+    host_bin="$native_app/Contents/MacOS/cs2"
     if [ ! -x "$host_bin" ] || [ "$built" -nt "$host_bin" ]; then
         "$helpers/host-bundle.sh" "$native_app" "$built" native local.cs2metal.native
     fi

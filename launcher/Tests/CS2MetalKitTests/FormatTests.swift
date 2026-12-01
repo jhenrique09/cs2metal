@@ -251,7 +251,7 @@ struct LaunchTests {
         #expect(Array(plan.arguments.suffix(5)) == ["-condebug", "-nojoy", "+map", "de_dust2", "-novid"])
         #expect(plan.arguments.contains("/Users/user/cs2-metal/data/shims"))
         #expect(plan.arguments.contains("/Applications/CS2 Metal.app/Contents/Resources/guest"))
-        #expect(plan.hostApp.path == "/Applications/CS2 Metal.app/Contents/Helpers/cs2metal.app")
+        #expect(plan.hostApp.path == "/Applications/CS2 Metal.app/Contents/Helpers/Counter-Strike 2.app")
         #expect(plan.environment["CS2METAL_SDL3"] == "/Applications/CS2 Metal.app/Contents/Frameworks/SDL3.framework/SDL3")
         #expect(plan.environment["VK_DRIVER_FILES"]?.hasSuffix("Resources/vulkan/icd.d/MoltenVK_icd.json") == true)
         #expect(plan.environment["CS2METAL_LOG"]?.hasPrefix("/Users/user/cs2-metal/logs/cs2-") == true)
@@ -425,7 +425,7 @@ struct ShaderCacheTests {
         let steam = SteamPaths(root: root.appendingPathComponent("Steam"))
         let with = GameLauncher.plan(bundle: try app(root, script: "exit 0"), layout: layout, steam: steam,
                                      options: LaunchOptions(), base: [:])
-        #expect(with.environment["CS2METAL_PIPELINE_LAYER"]?.hasSuffix("cs2metal.app/Contents/Resources/vulkan/explicit_layer.d") == true)
+        #expect(with.environment["CS2METAL_PIPELINE_LAYER"]?.hasSuffix("Counter-Strike 2.app/Contents/Resources/vulkan/explicit_layer.d") == true)
         #expect(with.environment["CS2METAL_PIPELINE_CACHE"] == layout.pipelines.path)
         let other = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: other) }

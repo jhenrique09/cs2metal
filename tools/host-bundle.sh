@@ -12,11 +12,12 @@
 # program an application starts, so it is the host itself, the process that
 # owns the game's window, that has to live in a bundle that carries them.
 #
-# The bundle is <bundle.app>/Contents/MacOS/cs2metal with an Info.plist beside
-# it. The program is written beside its place and renamed, so that a running
-# game keeps the program it started. An icon, if <bundle.app>/Contents/
-# Resources/icon.icns is there already or is put there afterwards, is the
-# bundle's.
+# The bundle is <bundle.app>/Contents/MacOS/cs2, named as the game's own
+# program is, with an Info.plist beside it. The Dock and the app switcher show
+# the bundle's file name, so callers name it "Counter-Strike 2.app". The
+# program is written beside its place and renamed, so that a running game keeps
+# the program it started. An icon, if <bundle.app>/Contents/Resources/icon.icns is
+# there already or is put there afterwards, is the bundle's.
 #
 # The identifier (default local.cs2metal.host) is also what Metal keys its
 # shader cache by. A program outside a bundle shares one cache with every other
@@ -45,9 +46,11 @@ identifier="${4:-local.cs2metal.host}"
     exit 1
 }
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$program" "$app/Contents/MacOS/cs2metal.new"
-chmod 755 "$app/Contents/MacOS/cs2metal.new"
-mv "$app/Contents/MacOS/cs2metal.new" "$app/Contents/MacOS/cs2metal"
+cp "$program" "$app/Contents/MacOS/cs2.new"
+chmod 755 "$app/Contents/MacOS/cs2.new"
+mv "$app/Contents/MacOS/cs2.new" "$app/Contents/MacOS/cs2"
+# Before 1 December 2026 the program was MacOS/cs2metal.
+rm -f "$app/Contents/MacOS/cs2metal"
 
 cat > "$app/Contents/Info.plist.new" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -57,7 +60,7 @@ cat > "$app/Contents/Info.plist.new" << PLIST
     <key>CFBundleName</key><string>Counter-Strike 2</string>
     <key>CFBundleDisplayName</key><string>Counter-Strike 2</string>
     <key>CFBundleIdentifier</key><string>$identifier</string>
-    <key>CFBundleExecutable</key><string>cs2metal</string>
+    <key>CFBundleExecutable</key><string>cs2</string>
     <key>CFBundleIconFile</key><string>icon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>

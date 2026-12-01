@@ -9,9 +9,10 @@
 # Five things are built:
 #
 # 1. The host program, cs2metal: an x86-64 macOS binary that runs under Rosetta 2.
-#    Built with cargo, and installed inside an application bundle,
-#    ~/cs2-metal/bin/cs2metal.app, whose Info.plist tells macOS that it is a game
-#    (tools/host-bundle.sh), with the game's own icon if the game is downloaded.
+#    Built with cargo, and installed as MacOS/cs2 inside an application bundle,
+#    "~/cs2-metal/bin/Counter-Strike 2.app", whose Info.plist tells macOS that
+#    it is a game (tools/host-bundle.sh), with the game's own icon if the game
+#    is downloaded.
 #
 # 2. The guest's C library: Debian's glibc 2.31 with cs2metal's patch
 #    (guest/glibc/patch_glibc.py). Its six libraries have tracked checksums,
@@ -133,6 +134,10 @@ make_icon "$host_app/Contents/Resources/icon.icns" || true
 # Before 27 November 2026 the program lay in bin/ itself. Two copies would be two
 # programs to start by mistake, and Metal keeps its compiled shaders by program.
 rm -f "$bin_dir/cs2metal"
+# Before 1 December 2026 the bundle was cs2metal.app, which the Dock showed as
+# "cs2metal". The identifier stays, so Metal files its shader cache in the same
+# place, though the first start from the new path may compile shaders again.
+rm -rf "$bin_dir/cs2metal.app"
 if [ "$host_only" = 0 ]; then
     rm -rf "$guest_dir.new"
     cp -R "$built" "$guest_dir.new"

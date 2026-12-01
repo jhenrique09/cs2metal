@@ -18,7 +18,7 @@ class HostBundleTests(unittest.TestCase):
     ) -> tuple[Path, subprocess.CompletedProcess[str]]:
         program = root / "built"
         program.write_text("#!/bin/sh\necho host \"$@\"\n")
-        app = root / "bin" / "cs2metal.app"
+        app = root / "bin" / "Counter-Strike 2.app"
         # A home of its own, where no Fossilize was built, unless one is given.
         env = {k: v for k, v in os.environ.items() if k != "CS2METAL_FOSSILIZE_DIR"}
         env["HOME"] = str(root)
@@ -53,7 +53,7 @@ class HostBundleTests(unittest.TestCase):
             macos = app / "Contents" / "MacOS"
             self.assertEqual(
                 sorted(p.name for p in macos.iterdir()),
-                ["cs2metal", "fossilize-merge-db", "fossilize-replay"],
+                ["cs2", "fossilize-merge-db", "fossilize-replay"],
             )
             out = subprocess.run([str(macos / "fossilize-replay")], capture_output=True, text=True, check=True)
             self.assertEqual(out.stdout, "fossilize-replay\n")
@@ -75,7 +75,7 @@ class HostBundleTests(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stderr)
             with (app / "Contents" / "Info.plist").open("rb") as file:
                 info = plistlib.load(file)
-            self.assertEqual(info["CFBundleExecutable"], "cs2metal")
+            self.assertEqual(info["CFBundleExecutable"], "cs2")
             self.assertEqual(info["CFBundlePackageType"], "APPL")
             self.assertEqual(info["CFBundleIdentifier"], "local.cs2metal.host")
             self.assertEqual(info["CFBundleShortVersionString"], "abc1234")
@@ -96,11 +96,11 @@ class HostBundleTests(unittest.TestCase):
     def test_the_program_runs_from_inside_the_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             app, _ = self.bundle(Path(root))
-            program = app / "Contents" / "MacOS" / "cs2metal"
+            program = app / "Contents" / "MacOS" / "cs2"
             self.assertTrue(os.access(program, os.X_OK))
             out = subprocess.run([str(program), "run"], capture_output=True, text=True, check=True)
             self.assertEqual(out.stdout, "host run\n")
-            self.assertEqual(sorted(p.name for p in program.parent.iterdir()), ["cs2metal"])
+            self.assertEqual(sorted(p.name for p in program.parent.iterdir()), ["cs2"])
 
     def test_a_second_run_replaces_the_program_and_keeps_an_icon(self) -> None:
         with tempfile.TemporaryDirectory() as root:
@@ -115,14 +115,23 @@ class HostBundleTests(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(done.returncode, 0, done.stderr)
-            program = app / "Contents" / "MacOS" / "cs2metal"
+            program = app / "Contents" / "MacOS" / "cs2"
             out = subprocess.run([str(program)], capture_output=True, text=True, check=True)
             self.assertEqual(out.stdout, "newer\n")
             self.assertEqual(icon.read_bytes(), b"icon")
 
+    def test_the_program_of_an_older_bundle_is_removed(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            app, _ = self.bundle(Path(root))
+            old = app / "Contents" / "MacOS" / "cs2metal"
+            old.write_text("#!/bin/sh\necho old\n")
+            _, done = self.bundle(Path(root))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(sorted(p.name for p in old.parent.iterdir()), ["cs2"])
+
     def test_a_missing_program_is_an_error_and_makes_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as root:
-            app = Path(root) / "cs2metal.app"
+            app = Path(root) / "Counter-Strike 2.app"
             done = subprocess.run(
                 [str(SCRIPT), str(app), str(Path(root) / "absent")],
                 capture_output=True,

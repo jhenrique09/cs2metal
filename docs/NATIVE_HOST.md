@@ -19,7 +19,7 @@ cargo build --release -p cs2metal      # the arm64 host, with FEXCore linked in
 
 `run.sh -native` starts the checkout's arm64 build with the checkout's guest
 library, always with `-insecure` and without the Steam overlay. It runs the
-build from a bundle of its own, `target/release/cs2metal-native.app`, made on
+build from a bundle of its own, `target/release/native/Counter-Strike 2.app`, made on
 the way: macOS offers Game Mode only to a bundled game, and Metal keeps a
 bundle's shader cache apart, where a bare program shares one cache with every
 other bare program, any of which can empty it. The installed

@@ -130,8 +130,8 @@ install -m 755 tools/low-preset.sh "$contents/Resources/scripts/low-preset.sh"
 # The native host's identifier, which Metal keys its shader cache by.
 # With Fossilize: the replay must run from the host's bundle to fill its cache.
 CS2METAL_FOSSILIZE_DIR="$fossilize" \
-    tools/host-bundle.sh "$contents/Helpers/cs2metal.app" "$host_bin" "$version" local.cs2metal.native
-cp "$dist/artwork/AppIcon.icns" "$contents/Helpers/cs2metal.app/Contents/Resources/icon.icns"
+    tools/host-bundle.sh "$contents/Helpers/Counter-Strike 2.app" "$host_bin" "$version" local.cs2metal.native
+cp "$dist/artwork/AppIcon.icns" "$contents/Helpers/Counter-Strike 2.app/Contents/Resources/icon.icns"
 
 ditto "$sdl" "$contents/Frameworks/SDL3.framework"
 rm -rf "$contents/Frameworks/SDL3.framework/Headers" "$contents/Frameworks/SDL3.framework/Versions/Current/Headers" \
@@ -143,8 +143,8 @@ install_name_tool -add_rpath @executable_path/../Frameworks "$contents/Helpers/v
 # Only the arm64 slices: nothing in the app runs under Rosetta.
 for binary in "$contents/Frameworks/libvulkan.1.dylib" "$contents/Frameworks/libMoltenVK.dylib" \
     "$contents/Frameworks/SDL3.framework/Versions/A/SDL3" "$contents/Helpers/vulkaninfo" \
-    "$contents"/Helpers/cs2metal.app/Contents/MacOS/fossilize-* \
-    "$contents/Helpers/cs2metal.app/Contents/Frameworks/libVkLayer_fossilize.dylib"; do
+    "$contents/Helpers/Counter-Strike 2.app/Contents/MacOS/"fossilize-* \
+    "$contents/Helpers/Counter-Strike 2.app/Contents/Frameworks/libVkLayer_fossilize.dylib"; do
     case "$(lipo -archs "$binary")" in
         *x86_64*) lipo -thin arm64 "$binary" -output "$binary.thin" && mv "$binary.thin" "$binary" ;;
     esac
@@ -209,7 +209,7 @@ for host in "$contents"/Helpers/*.app; do
         [ -f "$nested" ] && sign "" "$nested"
     done
     for nested in "$host"/Contents/MacOS/*; do
-        [ "$(basename "$nested")" = cs2metal ] || sign launcher/packaging/host.entitlements "$nested"
+        [ "$(basename "$nested")" = cs2 ] || sign launcher/packaging/host.entitlements "$nested"
     done
     sign launcher/packaging/host.entitlements "$host"
 done

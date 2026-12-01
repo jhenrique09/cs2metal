@@ -83,7 +83,7 @@ public struct SteamPaths: Sendable {
 /// The files the app carries, laid out by tools/package-app.sh.
 ///
 ///     CS2 Metal.app/Contents/
-///       Helpers/cs2metal.app            the host: arm64, with FEXCore as its CPU
+///       Helpers/Counter-Strike 2.app    the host: arm64, with FEXCore as its CPU
 ///       Helpers/vulkaninfo              to read the graphics device's ids
 ///       Frameworks/SDL3.framework, libvulkan.1.dylib, libMoltenVK.dylib
 ///       Resources/guest/                the guest's C library (six libraries)
@@ -111,8 +111,8 @@ public struct BundledFiles: Sendable {
 
     /// The host, in a bundle of its own (tools/host-bundle.sh), so that macOS
     /// offers the game Game Mode and Metal keeps its shader cache apart.
-    public var hostApp: URL { helpers.appendingPathComponent("cs2metal.app", isDirectory: true) }
-    public var hostProgram: URL { hostApp.appendingPathComponent("Contents/MacOS/cs2metal") }
+    public var hostApp: URL { helpers.appendingPathComponent("Counter-Strike 2.app", isDirectory: true) }
+    public var hostProgram: URL { hostApp.appendingPathComponent("Contents/MacOS/cs2") }
     public var hasHost: Bool { FileManager.default.isExecutableFile(atPath: hostProgram.path) }
 
     /// Fossilize's capture layer and replayer, in the host's bundle

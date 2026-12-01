@@ -59,9 +59,9 @@ class BuildTests(unittest.TestCase):
 def host_bundle(root: Path, prepare: str, fossilize: bool = True) -> Path:
     """A host bundle whose program answers `shaders prepare` with the shell
     lines in `prepare`, and records its arguments and environment."""
-    macos = root / "cs2metal.app" / "Contents" / "MacOS"
+    macos = root / "Counter-Strike 2.app" / "Contents" / "MacOS"
     macos.mkdir(parents=True)
-    host = macos / "cs2metal"
+    host = macos / "cs2"
     host.write_text(
         "#!/bin/sh\n"
         f'echo "$*" > "{root}/args"\n'
