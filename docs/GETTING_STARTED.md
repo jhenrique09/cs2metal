@@ -130,6 +130,7 @@ it off secured servers: practice matches with bots, with no such risk.
 | On the first launch only, sets the game's video settings to its own low preset, with CMAA2 anti-aliasing on | `CS2METAL_KEEP_VIDEO_SETTINGS=1` |
 | Loads Steam's overlay (Shift+Tab) into the host | `CS2METAL_NO_OVERLAY=1` |
 | Leaves the opening movie out | `CS2METAL_KEEP_INTRO=1` |
+| Records the pipelines the game creates, and prepares Metal's shader cache from that record when another driver or macOS left it untrusted (see below) | `CS2METAL_NO_PIPELINE_RECORD=1` |
 
 Other arguments go to the engine: `run.sh +map de_dust2`. Diagnostic variables such
 as `CS2METAL_SDL_TRACE=1` and `CS2METAL_VULKAN_TRACE=1` pass through to the host
@@ -140,7 +141,14 @@ and write to the session's log.
 Two caches hold what the first sessions compiled, and later sessions are smooth
 because of them: the game's own pipeline cache, among what it writes
 (`~/cs2-metal/data/cs2-linux.overlay/game/csgo/shadercache/`), and Metal's compiled
-shaders, in the user's cache directory (`com.apple.metal`). Three habits keep them:
+shaders, in the user's cache directory (`com.apple.metal`).
+
+A record of every pipeline the game has created, `~/cs2-metal/data/pipelines`,
+keeps them from being lost for good ([decision](SHADER_CACHE_DECISION.md)). When
+the Vulkan driver, macOS, or Metal's cache changes, `run.sh` first compiles the
+whole record again, with its progress on the terminal ("preparing shaders");
+Ctrl-C skips it. The first time, that can take a few minutes; otherwise it takes
+a moment. The record stays on this Mac. Three habits keep the caches:
 
 - **Quit, do not kill.** Quit from the game's menu, or with Ctrl-C in the terminal
   that started it; both let the game shut itself down. Do not use `kill -9` or

@@ -6,7 +6,7 @@
 #                             and Vulkan driver
 #   ./build.sh --force-guest  build the guest's C library from source again
 #
-# Four things are built:
+# Five things are built:
 #
 # 1. The host program, cs2metal: an x86-64 macOS binary that runs under Rosetta 2.
 #    Built with cargo, and installed inside an application bundle,
@@ -39,8 +39,14 @@
 #    Vulkan SDK's release draws the game without the colour of its textures.
 #    It takes a few minutes, once, and is installed in ~/cs2-metal/bin/vulkan.
 #
+# 5. Fossilize, Valve's recorder and replayer of Vulkan pipelines, at a pinned
+#    commit (tools/fossilize-build.sh, docs/SHADER_CACHE_DECISION.md): the game
+#    records the pipelines it creates, and run.sh replays the record into
+#    Metal's shader cache whenever another driver or macOS left it untrusted. A
+#    minute, once; installed into the host's bundle.
+#
 # Needs: the Xcode command line tools and rustup (for the host program), and
-# CMake and Ninja (for the Vulkan driver).
+# CMake and Ninja (for the Vulkan driver and Fossilize).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -109,6 +115,12 @@ if [ "$host_only" = 1 ]; then
 else
     say "building the Vulkan driver (MoltenVK at a pinned commit; a few minutes the first time)"
     tools/moltenvk-build.sh "$moltenvk_dir"
+    say "building Fossilize, for the shader cache (a minute the first time)"
+    tools/fossilize-build.sh "$fossilize_dir"
+fi
+# The host's bundle gets the replayer and the capture layer when they are built.
+if [ -f "$fossilize_dir/lib/libVkLayer_fossilize.dylib" ]; then
+    export CS2METAL_FOSSILIZE_DIR="$fossilize_dir/lib"
 fi
 
 say "installing to $bin_dir"

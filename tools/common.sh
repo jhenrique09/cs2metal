@@ -6,7 +6,7 @@
 #           shims, and these scripts
 #   data/   steamcmd, the game, what the game writes, the C++ runtime, the baseline
 #   logs/   one log per session
-#   src/    what is fetched and built from source: FEXCore, MoltenVK
+#   src/    what is fetched and built from source: FEXCore, MoltenVK, Fossilize
 #
 # CS2METAL_HOME moves it, for tests; nothing else should need to.
 
@@ -32,6 +32,13 @@ baseline="$data_dir/baselines/cs2-linux.json"
 moltenvk_dir="${CS2METAL_MOLTENVK_DIR:-$CS2METAL_HOME/src/moltenvk-pinned}"
 driver_dir="$bin_dir/vulkan"
 driver_manifest="$driver_dir/MoltenVK_icd.json"
+
+# Fossilize records the game's pipelines and replays them into Metal's shader
+# cache before a match (docs/SHADER_CACHE_DECISION.md). tools/fossilize-build.sh
+# builds it in fossilize_dir; tools/host-bundle.sh puts it into the host's
+# bundle. The record is pipelines_dir.
+fossilize_dir="$CS2METAL_HOME/src/fossilize-pinned"
+pipelines_dir="$data_dir/pipelines"
 
 # Counter-Strike 2's Steam app.
 app_id=730
@@ -123,6 +130,38 @@ use_installed_driver() {
     fi
     [ -f "$driver_manifest" ] && [ -f "$driver_dir/libMoltenVK.dylib" ] || return 1
     export VK_DRIVER_FILES="$driver_manifest"
+}
+
+# The shader cache (docs/SHADER_CACHE_DECISION.md), for the host program at $1.
+# The game records every pipeline it creates, through Fossilize's capture layer
+# in the host's bundle. Before it starts, the record is replayed into Metal's
+# shader cache whenever that cannot be trusted (another driver, another macOS,
+# an emptied cache), so that a first match does not stop for minutes of
+# compiling; otherwise this takes a moment. Ctrl-C skips the replay, and a
+# failed one is said and does not keep the game from starting. A host bundle
+# without Fossilize, or CS2METAL_NO_PIPELINE_RECORD=1, leaves all of it out.
+use_shader_cache() {
+    local macos contents layer loader status=0
+    macos="$(dirname "$1")"
+    contents="$(dirname "$macos")"
+    layer="$contents/Resources/vulkan/explicit_layer.d"
+    [ "${CS2METAL_NO_PIPELINE_RECORD:-0}" != 1 ] || return 0
+    [ -f "$layer/VkLayer_fossilize.json" ] && [ -x "$macos/fossilize-replay" ] || return 0
+    export CS2METAL_PIPELINE_LAYER="$layer" CS2METAL_PIPELINE_CACHE="$pipelines_dir"
+    loader="${CS2METAL_VULKAN_LOADER:-$(vulkan_sdk)/lib/libvulkan.1.dylib}"
+    mkdir -p "$logs_dir"
+    trap 'echo; say "preparing shaders skipped; the first match on a map may stutter"' INT
+    # The host's status, with or without pipefail, and without set -e ending here.
+    {
+        "$1" shaders prepare --record "$pipelines_dir" --loader "$loader" 2>> "$logs_dir/shaders.log" |
+            awk '$1 == "progress" && $3 > 0 {
+                     printf "\rcs2metal: preparing shaders, %d of %d (Ctrl-C skips) ", $2, $3; fflush(); shown = 1 }
+                 END { if (shown) print "" }'
+        status="${PIPESTATUS[0]}"
+    } || true
+    trap - INT
+    [ "$status" = 0 ] || say "shaders were not prepared (status $status; see $logs_dir/shaders.log)"
+    return 0
 }
 
 # Runs steamcmd from its own directory, without a terminal to read from.

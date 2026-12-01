@@ -54,6 +54,8 @@
 #   CS2METAL_SHADER_TRACE=1          time the compiling of shaders and pipelines: MoltenVK
 #                                    reports each step's count and time every 3000 frames
 #   CS2METAL_THREAD_TRACE=1          every ten seconds, the busiest threads by name
+#   CS2METAL_NO_PIPELINE_RECORD=1    neither record the game's pipelines nor prepare
+#                                    Metal's shader cache from them (docs/SHADER_CACHE_DECISION.md)
 #   CS2METAL_*                       diagnostics, passed through (e.g. CS2METAL_SDL_TRACE=1)
 #   VK_DRIVER_FILES=<manifest>       another Vulkan driver than the installed MoltenVK
 set -euo pipefail
@@ -209,6 +211,11 @@ if [ "${CS2METAL_KEEP_INTRO:-0}" != 1 ]; then
 fi
 
 mkdir -p "$logs_dir"
+
+# The shader cache: the game records its pipelines, and Metal's shader cache is
+# prepared from the record when it cannot be trusted (common.sh).
+use_shader_cache "$host_bin"
+
 log="$logs_dir/cs2-$(date +%Y%m%d-%H%M%S).log"
 say "log at $log"
 
