@@ -573,7 +573,7 @@ final class AppModel {
             session = Session(app: app, plan: plan, started: Date())
             activity = nil
             watch(app)
-            NSApp.hide(nil)
+            leaveDock()
         } catch is CancellationError {
         } catch let error as URLError where error.code == .cancelled {
         } catch {
@@ -639,9 +639,7 @@ final class AppModel {
         if let terminationObserver { NSWorkspace.shared.notificationCenter.removeObserver(terminationObserver) }
         terminationObserver = nil
         let seconds = Date().timeIntervalSince(session.started)
-        NSApp.unhide(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.windows.first { $0.isVisible || $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
+        returnToDock()
         // Started from Steam, the app ends with the game, so that Steam sees
         // the game stop; a game that stopped early is reported first.
         if startedToPlay, seconds >= 45 {
@@ -656,6 +654,23 @@ final class AppModel {
             // offers it, above.
             notice = Notice(kind: .info, title: L("session.ended", ByteFormat.duration(seconds)))
         }
+    }
+
+    /// While the game runs the app leaves the Dock and the app switcher: the
+    /// game is an application of its own, with the same icon, and two equal
+    /// icons side by side read as one app open twice. Opened again meanwhile
+    /// (Finder, Spotlight, Launchpad), it comes back, through `returnToDock`.
+    private func leaveDock() {
+        NSApp.hide(nil)
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    /// Back in the Dock, in front, with its window.
+    func returnToDock() {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.unhide(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.windows.first { $0.isVisible || $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
     }
 
     func stopGame(force: Bool = false) {

@@ -97,6 +97,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        // Opened again while the game runs, when the app is out of the Dock.
+        if sender.activationPolicy() != .regular {
+            MainActor.assumeIsolated { model.returnToDock() }
+            return false
+        }
         if !hasVisibleWindows { sender.windows.first?.makeKeyAndOrderFront(nil) }
         return true
     }
