@@ -172,6 +172,18 @@ fn wrapper(name: &[u8]) -> Option<u64> {
         b"vkCmdBlitImage" => blit_image as *const (),
         b"vkCmdCopyImage" => copy_image as *const (),
         b"vkCmdResolveImage" => resolve_image as *const (),
+        b"vkCreateImage" if tracing() => create_image as *const (),
+        b"vkCreateDescriptorUpdateTemplate" | b"vkCreateDescriptorUpdateTemplateKHR"
+            if tracing() =>
+        {
+            create_descriptor_update_template as *const ()
+        }
+        b"vkUpdateDescriptorSetWithTemplate" | b"vkUpdateDescriptorSetWithTemplateKHR"
+            if tracing() =>
+        {
+            update_descriptor_set_with_template as *const ()
+        }
+        b"vkDestroyImage" if tracing() => destroy_image as *const (),
         b"vkCreateImageView" if tracing() => create_image_view as *const (),
         b"vkDestroyImageView" if tracing() => destroy_image_view as *const (),
         b"vkCmdBeginRendering" if tracing() => begin_rendering as *const (),
@@ -1405,6 +1417,20 @@ extern "C" fn create_image_view(device: u64, info: u64, _allocator: u64, out: *m
         unsafe { std::mem::transmute(f as usize) };
     let result = f(device, info, 0, out);
     if result == VK_SUCCESS {
+        // SAFETY: the guest passes a whole VkImageViewCreateInfo.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(
+                info as *const u8,
+                crate::image_trace::IMAGE_VIEW_CREATE_INFO,
+            )
+        };
+        if let Some((image, kind)) = crate::image_trace::view_kind(bytes) {
+            // SAFETY: on success the loader wrote the view.
+            crate::image_trace::note_view_image(unsafe { std::ptr::read_unaligned(out) }, image);
+            if let Some(line) = crate::image_trace::note_view(image, kind) {
+                eprintln!("{line}");
+            }
+        }
         // SAFETY: VkImageViewCreateInfo holds its image at 24; on success the
         // loader wrote the view.
         let (image, view) = unsafe { (field_u64(info, 24), std::ptr::read_unaligned(out)) };
@@ -1419,6 +1445,133 @@ extern "C" fn create_image_view(device: u64, info: u64, _allocator: u64, out: *m
         }
     }
     result
+}
+
+/// `vkCreateImage`, traced: each kind of image once, with the usage MoltenVK
+/// gives it that may cost Apple's lossless compression ([`crate::image_trace`]).
+extern "C" fn create_image(device: u64, info: u64, _allocator: u64, out: *mut u64) -> i32 {
+    let f = device_function(device, c"vkCreateImage");
+    if f == 0 || info == 0 || out.is_null() {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    // SAFETY: the loader's vkCreateImage, without the guest's allocation
+    // callbacks, as for the other adjusted calls.
+    let f: extern "C" fn(u64, u64, u64, *mut u64) -> i32 =
+        unsafe { std::mem::transmute(f as usize) };
+    let result = f(device, info, 0, out);
+    if result == VK_SUCCESS {
+        // SAFETY: the guest passes a whole VkImageCreateInfo and its chain; a
+        // VkImageFormatListCreateInfo holds its count at 16 and its formats at 24.
+        let (bytes, formats, image) = unsafe {
+            let bytes = std::slice::from_raw_parts(
+                info as *const u8,
+                crate::image_trace::IMAGE_CREATE_INFO,
+            );
+            let formats = chain(field_u64(info, 8))
+                .into_iter()
+                .find(|&(kind, _)| kind == crate::image_trace::IMAGE_FORMAT_LIST_CREATE_INFO)
+                .map(|(_, at)| {
+                    let count = std::ptr::read_unaligned((at + 16) as *const u32).min(64) as usize;
+                    let list = field_u64(at, 24);
+                    (0..count)
+                        .map(|i| {
+                            if list == 0 {
+                                0
+                            } else {
+                                std::ptr::read_unaligned((list + 4 * i as u64) as *const u32)
+                            }
+                        })
+                        .collect::<Vec<u32>>()
+                });
+            (bytes, formats, std::ptr::read_unaligned(out))
+        };
+        if let Some(kind) = crate::image_trace::image_kind(bytes, formats) {
+            if let Some(line) = crate::image_trace::note_image(image, kind) {
+                eprintln!("{line}");
+            }
+        }
+    }
+    result
+}
+
+/// `vkCreateDescriptorUpdateTemplate`, traced: its storage-image entries are
+/// kept, to tell which images the game binds as storage.
+extern "C" fn create_descriptor_update_template(
+    device: u64,
+    info: u64,
+    _allocator: u64,
+    out: *mut u64,
+) -> i32 {
+    let f = device_function(device, c"vkCreateDescriptorUpdateTemplate");
+    if f == 0 || info == 0 || out.is_null() {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    // SAFETY: the loader's vkCreateDescriptorUpdateTemplate, without the
+    // guest's allocation callbacks.
+    let f: extern "C" fn(u64, u64, u64, *mut u64) -> i32 =
+        unsafe { std::mem::transmute(f as usize) };
+    let result = f(device, info, 0, out);
+    if result == VK_SUCCESS {
+        // SAFETY: VkDescriptorUpdateTemplateCreateInfo holds its entry count at
+        // 20 and its entries at 24; on success the loader wrote the template.
+        let (entries, template) = unsafe {
+            let count = std::ptr::read_unaligned((info + 20) as *const u32).min(4096) as usize;
+            let at = field_u64(info, 24);
+            let bytes = if at == 0 {
+                &[][..]
+            } else {
+                std::slice::from_raw_parts(
+                    at as *const u8,
+                    count * crate::image_trace::TEMPLATE_ENTRY,
+                )
+            };
+            (
+                crate::image_trace::storage_entries(bytes),
+                std::ptr::read_unaligned(out),
+            )
+        };
+        if !entries.is_empty() {
+            crate::image_trace::note_template(template, entries);
+        }
+    }
+    result
+}
+
+/// `vkUpdateDescriptorSetWithTemplate`, traced: the images it binds as
+/// storage images, each kind once.
+extern "C" fn update_descriptor_set_with_template(device: u64, set: u64, template: u64, data: u64) {
+    if data != 0 {
+        for entry in crate::image_trace::template_storage(template) {
+            for i in 0..u64::from(entry.count.min(256)) {
+                // SAFETY: the template says a VkDescriptorImageInfo sits there;
+                // its image view is at 8.
+                let view = unsafe { field_u64(data + entry.offset + i * entry.stride, 8) };
+                if let Some(line) = crate::image_trace::note_storage_view(view) {
+                    eprintln!("{line}");
+                }
+            }
+        }
+    }
+    let f = device_function(device, c"vkUpdateDescriptorSetWithTemplate");
+    if f == 0 {
+        return;
+    }
+    // SAFETY: the loader's vkUpdateDescriptorSetWithTemplate.
+    let f: extern "C" fn(u64, u64, u64, u64) = unsafe { std::mem::transmute(f as usize) };
+    f(device, set, template, data);
+}
+
+/// `vkDestroyImage`, traced: the image is forgotten first.
+extern "C" fn destroy_image(device: u64, image: u64, _allocator: u64) {
+    crate::image_trace::forget_image(image);
+    let f = device_function(device, c"vkDestroyImage");
+    if f == 0 {
+        return;
+    }
+    // SAFETY: the loader's vkDestroyImage, without the guest's allocation
+    // callbacks, as the image was made.
+    let f: extern "C" fn(u64, u64, u64) = unsafe { std::mem::transmute(f as usize) };
+    f(device, image, 0);
 }
 
 /// `vkDestroyImageView`: a swapchain image's view is forgotten first.
