@@ -1,0 +1,85 @@
+Clears every render target MoltenVK allocates for an image of its own to zero
+once, before the texture is first handed out, as the drivers of other
+platforms hand out zeroed memory. A new texture on an Apple GPU holds a
+pattern of its own instead (magenta, or NaN in float formats), and
+Counter-Strike 2 with FSR on samples its bloom textures a little past the part
+it renders, which drew a magenta bottom row and right column
+(docs/FSR_EDGE_MEASUREMENT_2026-12-01.md). The clear runs on a queue of its
+own and completes before the texture is returned, so nothing the app encodes
+runs before it. Textures placed in a heap share memory the app manages and
+are left as they are.
+
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm b/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
+index 2b39492..4579aa2 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm
+@@ -50,6 +50,61 @@ static uint32_t mvkGetMTLTextureIOSurfaceID(id<MTLTexture> tex) {
+     return ioSurface ? IOSurfaceGetID(ioSurface) : 0;
+ }
+ 
++
++#pragma mark -
++#pragma mark Zeroing new render targets
++
++// A render target Metal allocates for an image of its own starts with contents Apple GPUs leave
++// in a pattern of their own (magenta, or NaN in float formats), where the drivers of other
++// platforms hand out zeroed memory. Vulkan leaves a new image's contents undefined, but a game
++// that samples a little past the part it rendered then draws that pattern: Counter-Strike 2
++// with FSR on drew a magenta bottom row and right column. Each such texture is cleared to
++// zero once, on a queue of its own, and the clear completes before the texture is handed out,
++// so nothing the app encodes can run before it. Textures placed in a heap share memory the
++// app manages, and are left as they are.
++static void mvkZeroNewRenderTarget(id<MTLTexture> tex, MVKPixelFormats* pixFmts) {
++	if (tex.storageMode != MTLStorageModePrivate || !mvkIsAnyFlagEnabled(tex.usage, MTLTextureUsageRenderTarget)) { return; }
++
++	static id<MTLCommandQueue> mtlZeroQueue = [tex.device newCommandQueue];	// retained for the process
++	MTLPixelFormat mtlPixFmt = tex.pixelFormat;
++	bool isDepth = pixFmts->isDepthFormat(mtlPixFmt);
++	bool isStencil = pixFmts->isStencilFormat(mtlPixFmt);
++	bool is3D = tex.textureType == MTLTextureType3D;
++	bool isCube = tex.textureType == MTLTextureTypeCube || tex.textureType == MTLTextureTypeCubeArray;
++	NSUInteger sliceCount = is3D ? 1 : tex.arrayLength * (isCube ? 6 : 1);
++
++	@autoreleasepool {
++		id<MTLCommandBuffer> mtlCmdBuff = [mtlZeroQueue commandBufferWithUnretainedReferences];
++		mtlCmdBuff.label = @"Zero new render target";
++		for (NSUInteger level = 0; level < tex.mipmapLevelCount; level++) {
++			NSUInteger layerCount = is3D ? std::max<NSUInteger>(tex.depth >> level, 1) : sliceCount;
++			for (NSUInteger layer = 0; layer < layerCount; layer++) {
++				MTLRenderPassDescriptor* mtlRPDesc = [MTLRenderPassDescriptor renderPassDescriptor];
++				if (isDepth) {
++					auto* att = mtlRPDesc.depthAttachment;
++					att.texture = tex; att.level = level; att.slice = layer;
++					att.loadAction = MTLLoadActionClear; att.storeAction = MTLStoreActionStore; att.clearDepth = 0.0;
++				}
++				if (isStencil) {
++					auto* att = mtlRPDesc.stencilAttachment;
++					att.texture = tex; att.level = level; att.slice = layer;
++					att.loadAction = MTLLoadActionClear; att.storeAction = MTLStoreActionStore; att.clearStencil = 0;
++				}
++				if ( !isDepth && !isStencil ) {
++					auto* att = mtlRPDesc.colorAttachments[0];
++					att.texture = tex; att.level = level;
++					if (is3D) { att.depthPlane = layer; } else { att.slice = layer; }
++					att.loadAction = MTLLoadActionClear; att.storeAction = MTLStoreActionStore;
++					att.clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
++				}
++				[[mtlCmdBuff renderCommandEncoderWithDescriptor: mtlRPDesc] endEncoding];
++			}
++		}
++		[mtlCmdBuff commit];
++		[mtlCmdBuff waitUntilCompleted];
++	}
++}
++
+ #pragma mark -
+ #pragma mark MVKImagePlane
+ 
+@@ -111,6 +166,7 @@ static uint32_t mvkGetMTLTextureIOSurfaceID(id<MTLTexture> tex) {
+             tex = [dvcMem->_imageMemoryBindings[0]->_image->getMTLTexture(_planeIndex, mtlTexDesc.pixelFormat) retain];
+         } else {
+             tex = [_image->getMTLDevice() newTextureWithDescriptor: mtlTexDesc];
++            mvkZeroNewRenderTarget(tex, _image->getPixelFormats());
+         }
+         if (tex.storageMode != MTLStorageModeMemoryless) {
+             _image->_device->makeResident(tex);

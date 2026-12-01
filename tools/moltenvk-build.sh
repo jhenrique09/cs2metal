@@ -23,7 +23,7 @@ MOLTENVK_REV=5189f8de86ec365860f63bf1da736815cfaea5cd
 DEPLOYMENT_TARGET=12.0
 # Bumped when tools/moltenvk/*.patch changes, so that a build from the same
 # commit with other patches is made again.
-PATCH_LEVEL=1
+PATCH_LEVEL=2
 
 dir="${1:-$HOME/cs2-metal/src/moltenvk-pinned}"
 mkdir -p "$dir"

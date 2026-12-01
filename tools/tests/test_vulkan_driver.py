@@ -84,6 +84,18 @@ class BuildTests(unittest.TestCase):
         self.assertIn("+++ b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm", patch)
         self.assertIn("mtlFeatures |= 1 << 1;", patch)
 
+    def test_new_render_targets_are_cleared_to_zero(self) -> None:
+        # An Apple GPU hands out a new texture holding magenta (NaN in float
+        # formats); with FSR on the game samples past what it renders and drew a
+        # magenta edge (docs/FSR_EDGE_MEASUREMENT_2026-12-01.md).
+        patch = (PATCHES / "zero-new-render-targets.patch").read_text()
+        self.assertIn("+++ b/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm", patch)
+        self.assertIn("+static void mvkZeroNewRenderTarget(", patch)
+        self.assertIn("+\t\t[mtlCmdBuff waitUntilCompleted];", patch)
+        # Only the textures Metal allocates for the image itself, never one in a heap.
+        self.assertIn("+            mvkZeroNewRenderTarget(tex, _image->getPixelFormats());", patch)
+        self.assertEqual(patch.count("mvkZeroNewRenderTarget(tex,"), 1)
+
 
 class DriverTests(unittest.TestCase):
     def run_helpers(self, root: Path, script: str, **extra: str) -> subprocess.CompletedProcess[str]:
