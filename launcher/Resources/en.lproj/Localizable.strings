@@ -116,6 +116,11 @@
 "activity.waitingSteam.detail" = "If Steam asks for your password, sign in there. The game starts when Steam is online.";
 "activity.waitingSteam.skip" = "Start anyway";
 "activity.preparing" = "Getting the game ready…";
+"activity.shaders" = "Preparing shaders…";
+"activity.shaders.detail" = "%ld of %ld. After an update of the app or of macOS this takes a few minutes, once; it keeps the first match on each map from stuttering.";
+"activity.shaders.skip" = "Skip";
+"shaders.skipped" = "Shaders not prepared: the first match on a map may stutter";
+"shaders.failed" = "The shaders could not be prepared";
 "activity.starting" = "Starting Counter-Strike 2…";
 
 "running.title" = "Counter-Strike 2 is running";

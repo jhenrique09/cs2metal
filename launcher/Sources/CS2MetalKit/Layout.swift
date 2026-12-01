@@ -41,6 +41,8 @@ public struct Layout: Sendable, Equatable {
     public var shims: URL { data.appendingPathComponent("shims", isDirectory: true) }
     public var firstLaunch: URL { data.appendingPathComponent("first-launch") }
     public var launcherFiles: URL { data.appendingPathComponent("launcher", isDirectory: true) }
+    /// The record of the game's pipelines (docs/SHADER_CACHE_DECISION.md).
+    public var pipelines: URL { data.appendingPathComponent("pipelines", isDirectory: true) }
 
     /// The game's program, an x86-64 Linux executable.
     public var gameProgram: URL { game.appendingPathComponent("game/bin/linuxsteamrt64/cs2") }
@@ -112,6 +114,16 @@ public struct BundledFiles: Sendable {
     public var hostApp: URL { helpers.appendingPathComponent("cs2metal.app", isDirectory: true) }
     public var hostProgram: URL { hostApp.appendingPathComponent("Contents/MacOS/cs2metal") }
     public var hasHost: Bool { FileManager.default.isExecutableFile(atPath: hostProgram.path) }
+
+    /// Fossilize's capture layer and replayer, in the host's bundle
+    /// (tools/host-bundle.sh): the replay must run from there for Metal to file
+    /// its work under the host's identifier.
+    public var pipelineLayer: URL { hostApp.appendingPathComponent("Contents/Resources/vulkan/explicit_layer.d", isDirectory: true) }
+    public var pipelineReplayer: URL { hostApp.appendingPathComponent("Contents/MacOS/fossilize-replay") }
+    public var hasShaderCache: Bool {
+        FileManager.default.fileExists(atPath: pipelineLayer.appendingPathComponent("VkLayer_fossilize.json").path)
+            && FileManager.default.isExecutableFile(atPath: pipelineReplayer.path)
+    }
 
     public var vulkaninfo: URL { helpers.appendingPathComponent("vulkaninfo") }
     public var guest: URL { resources.appendingPathComponent("guest", isDirectory: true) }

@@ -97,6 +97,7 @@ private struct ActivitySection: View {
                     switch activity.action {
                     case .cancel: Button(L("common.cancel")) { model.cancelActivity() }
                     case .skipSteamWait: Button(L("activity.waitingSteam.skip")) { model.skipWaitingForSteam() }
+                    case .skipShaders: Button(L("activity.shaders.skip")) { model.skipShaders() }
                     case nil: EmptyView()
                     }
                 }

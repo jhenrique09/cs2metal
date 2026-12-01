@@ -12,6 +12,7 @@ unchanged unless said otherwise:
 | SDL 3 | `Frameworks/SDL3.framework` | zlib | github.com/libsdl-org/SDL, as shipped in the LunarG Vulkan SDK |
 | Vulkan loader | `Frameworks/libvulkan.1.dylib` | Apache-2.0 | github.com/KhronosGroup/Vulkan-Loader, as shipped in the LunarG Vulkan SDK |
 | MoltenVK, with the libraries it links (SPIRV-Cross, SPIRV-Tools, cereal) | `Frameworks/libMoltenVK.dylib` | Apache-2.0 (cereal: BSD-3-Clause) | github.com/KhronosGroup/MoltenVK at the commit pinned in `tools/moltenvk-build.sh`, which builds it; its dependencies at the revisions that commit names |
+| Fossilize: the capture layer, `fossilize-replay`, `fossilize-merge-db`, with the libraries they link (miniz, rapidjson, volk) | `Helpers/cs2metal.app/Contents/Frameworks/libVkLayer_fossilize.dylib`, `Helpers/cs2metal.app/Contents/MacOS/` | MIT (miniz, rapidjson, volk: MIT) | github.com/ValveSoftware/Fossilize at the commit pinned in `tools/fossilize-build.sh`, which builds it with the patches in `tools/fossilize/` |
 | vulkaninfo | `Helpers/vulkaninfo` | Apache-2.0 | github.com/KhronosGroup/Vulkan-Tools, as shipped in the LunarG Vulkan SDK |
 
 Because the native host links LGPL code statically, the whole program is

@@ -21,6 +21,9 @@
 #     and vulkaninfo;
 #   - MoltenVK at the commit tools/moltenvk-build.sh pins, which must have run,
 #     thinned to arm64 (docs/MOLTENVK_BUILD_DECISION.md);
+#   - Fossilize's capture layer, replayer, and merger at the commit
+#     tools/fossilize-build.sh pins, which must have run, thinned to arm64, in
+#     the host's bundle (docs/SHADER_CACHE_DECISION.md);
 #   - tools/low-preset.sh, the string tables, and the licences.
 # Nothing of Valve's is in it: the game, steamcmd, and the Steam runtime are
 # downloaded by the app on the player's Mac.
@@ -36,6 +39,8 @@
 #   VULKAN_SDK, CS2METAL_GLIBC_FROM: as in build.sh
 #   CS2METAL_MOLTENVK_DIR      where tools/moltenvk-build.sh built the driver
 #                              (default ~/cs2-metal/src/moltenvk-pinned)
+#   CS2METAL_FOSSILIZE_DIR     where tools/fossilize-build.sh put Fossilize
+#                              (default ~/cs2-metal/src/fossilize-pinned/lib)
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -72,6 +77,9 @@ sdk="$(vulkan_sdk)"
 # its textures.
 moltenvk="$moltenvk_dir/lib"
 [ -f "$moltenvk/libMoltenVK.dylib" ] || fail "MoltenVK is not built: run tools/moltenvk-build.sh, then this again"
+fossilize="${CS2METAL_FOSSILIZE_DIR:-$fossilize_dir/lib}"
+[ -f "$fossilize/libVkLayer_fossilize.dylib" ] && [ -x "$fossilize/fossilize-replay" ] ||
+    fail "Fossilize is not built: run tools/fossilize-build.sh, then this again"
 sdl="$sdk/lib/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework"
 [ -d "$sdl" ] || fail "the Vulkan SDK has no universal SDL3.framework at $sdl"
 
@@ -120,7 +128,9 @@ done
 install -m 755 tools/low-preset.sh "$contents/Resources/scripts/low-preset.sh"
 
 # The native host's identifier, which Metal keys its shader cache by.
-tools/host-bundle.sh "$contents/Helpers/cs2metal.app" "$host_bin" "$version" local.cs2metal.native
+# With Fossilize: the replay must run from the host's bundle to fill its cache.
+CS2METAL_FOSSILIZE_DIR="$fossilize" \
+    tools/host-bundle.sh "$contents/Helpers/cs2metal.app" "$host_bin" "$version" local.cs2metal.native
 cp "$dist/artwork/AppIcon.icns" "$contents/Helpers/cs2metal.app/Contents/Resources/icon.icns"
 
 ditto "$sdl" "$contents/Frameworks/SDL3.framework"
@@ -132,7 +142,9 @@ cp "$sdk/bin/vulkaninfo" "$contents/Helpers/vulkaninfo"
 install_name_tool -add_rpath @executable_path/../Frameworks "$contents/Helpers/vulkaninfo" 2> /dev/null || true
 # Only the arm64 slices: nothing in the app runs under Rosetta.
 for binary in "$contents/Frameworks/libvulkan.1.dylib" "$contents/Frameworks/libMoltenVK.dylib" \
-    "$contents/Frameworks/SDL3.framework/Versions/A/SDL3" "$contents/Helpers/vulkaninfo"; do
+    "$contents/Frameworks/SDL3.framework/Versions/A/SDL3" "$contents/Helpers/vulkaninfo" \
+    "$contents"/Helpers/cs2metal.app/Contents/MacOS/fossilize-* \
+    "$contents/Helpers/cs2metal.app/Contents/Frameworks/libVkLayer_fossilize.dylib"; do
     case "$(lipo -archs "$binary")" in
         *x86_64*) lipo -thin arm64 "$binary" -output "$binary.thin" && mv "$binary.thin" "$binary" ;;
     esac
@@ -143,6 +155,7 @@ cp launcher/THIRD_PARTY.md "$contents/Resources/licenses/THIRD_PARTY.md"
 cp "$sdl/Resources/LICENSE.txt" "$contents/Resources/licenses/SDL3-zlib.txt"
 [ -f "$sdk/../Licenses/LICENSE.txt" ] && cp "$sdk/../Licenses/LICENSE.txt" "$contents/Resources/licenses/VulkanSDK.txt"
 [ -f "$moltenvk/LICENSE" ] && cp "$moltenvk/LICENSE" "$contents/Resources/licenses/MoltenVK-Apache-2.0.txt"
+[ -f "$fossilize/LICENSE" ] && cp "$fossilize/LICENSE" "$contents/Resources/licenses/Fossilize-MIT.txt"
 fex_license="${CS2METAL_FEX_DIR:-$HOME/cs2-metal/src/fex-native}/FEX/LICENSE"
 [ -f "$fex_license" ] && cp "$fex_license" "$contents/Resources/licenses/FEX-MIT.txt"
 
@@ -191,6 +204,13 @@ sign "" "$contents/Frameworks/libvulkan.1.dylib" "$contents/Frameworks/libMolten
 sign "" "$contents/Frameworks/SDL3.framework"
 sign launcher/packaging/host.entitlements "$contents/Helpers/vulkaninfo"
 for host in "$contents"/Helpers/*.app; do
+    # What the host's bundle carries beside the host is signed before it.
+    for nested in "$host"/Contents/Frameworks/*.dylib; do
+        [ -f "$nested" ] && sign "" "$nested"
+    done
+    for nested in "$host"/Contents/MacOS/*; do
+        [ "$(basename "$nested")" = cs2metal ] || sign launcher/packaging/host.entitlements "$nested"
+    done
     sign launcher/packaging/host.entitlements "$host"
 done
 sign launcher/packaging/launcher.entitlements "$app"

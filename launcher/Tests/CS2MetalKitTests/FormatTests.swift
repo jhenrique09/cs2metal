@@ -380,3 +380,84 @@ struct SteamRuntimeTests {
         #expect(patterns.contains("*/x86_64-linux-gnu/libstdc++.so.6*"))
     }
 }
+
+struct ShaderCacheTests {
+    /// An app whose host bundle carries Fossilize and whose host answers
+    /// `shaders prepare` with `script`, recording its arguments.
+    func app(_ root: URL, script: String, fossilize: Bool = true) throws -> BundledFiles {
+        let bundle = BundledFiles(app: root.appendingPathComponent("CS2 Metal.app", isDirectory: true))
+        let fm = FileManager.default
+        try fm.createDirectory(at: bundle.hostProgram.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let body = "#!/bin/sh\necho \"$* | $VK_DRIVER_FILES | $CS2METAL_VULKAN_LOADER\" > \"\(root.path)/args\"\n\(script)\n"
+        try body.write(to: bundle.hostProgram, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bundle.hostProgram.path)
+        if fossilize {
+            try fm.createDirectory(at: bundle.pipelineLayer, withIntermediateDirectories: true)
+            try Data("{}".utf8).write(to: bundle.pipelineLayer.appendingPathComponent("VkLayer_fossilize.json"))
+            try Data("#!/bin/sh\n".utf8).write(to: bundle.pipelineReplayer)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bundle.pipelineReplayer.path)
+        }
+        return bundle
+    }
+
+    @Test func theGameRecordsItsPipelinesWhenTheAppCarriesFossilize() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let layout = Layout(home: root.appendingPathComponent("cs2-metal"))
+        let steam = SteamPaths(root: root.appendingPathComponent("Steam"))
+        let with = GameLauncher.plan(bundle: try app(root, script: "exit 0"), layout: layout, steam: steam,
+                                     options: LaunchOptions(), base: [:])
+        #expect(with.environment["CS2METAL_PIPELINE_LAYER"]?.hasSuffix("cs2metal.app/Contents/Resources/vulkan/explicit_layer.d") == true)
+        #expect(with.environment["CS2METAL_PIPELINE_CACHE"] == layout.pipelines.path)
+        let other = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: other) }
+        let without = GameLauncher.plan(bundle: try app(other, script: "exit 0", fossilize: false), layout: layout,
+                                        steam: steam, options: LaunchOptions(), base: [:])
+        #expect(without.environment["CS2METAL_PIPELINE_LAYER"] == nil)
+        #expect(without.environment["CS2METAL_PIPELINE_CACHE"] == nil)
+    }
+
+    @Test func progressLinesAreRead() {
+        #expect(HostTools.parseShaderProgress("progress 3 313")! == (3, 313))
+        #expect(HostTools.parseShaderProgress("progress 3") == nil)
+        #expect(HostTools.parseShaderProgress("cs2metal: replaying the record") == nil)
+    }
+
+    @Test func aReplayReportsItsProgressAndCount() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bundle = try app(root, script: "echo 'progress 0 2'; echo 'progress 1 2'; echo 'progress 2 2'")
+        let host = HostTools(bundle: bundle, layout: Layout(home: root.appendingPathComponent("cs2-metal")))
+        let seen = Collected()
+        let outcome = try await host.prepareShaders { done, total in seen.add("\(done)/\(total)") }
+        #expect(outcome == .replayed(2))
+        #expect(seen.items == ["0/2", "1/2", "2/2"])
+        let args = try String(contentsOf: root.appendingPathComponent("args"), encoding: .utf8)
+        #expect(args.hasPrefix("shaders prepare --record \(root.path)/cs2-metal/data/pipelines | "))
+        #expect(args.contains("Resources/vulkan/icd.d/MoltenVK_icd.json | "))
+        #expect(args.hasSuffix("Frameworks/libvulkan.1.dylib\n"))
+    }
+
+    @Test func aReadyCacheABusyRecordAndAFailureAreToldApart() async throws {
+        for (script, expected) in [("exit 0", ShaderPreparation.ready), ("exit 3", .busy)] {
+            let root = try temporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: root) }
+            let host = HostTools(bundle: try app(root, script: script), layout: Layout(home: root))
+            #expect(try await host.prepareShaders() == expected)
+        }
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let failing = HostTools(bundle: try app(root, script: "echo 'no device' >&2; exit 1"), layout: Layout(home: root))
+        await #expect(throws: SetupError.host("no device")) { try await failing.prepareShaders() }
+        let without = HostTools(bundle: try app(try temporaryDirectory(), script: "exit 0", fossilize: false),
+                                layout: Layout(home: root))
+        #expect(try await without.prepareShaders() == .unavailable)
+    }
+}
+
+private final class Collected: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String] = []
+    var items: [String] { lock.withLock { values } }
+    func add(_ value: String) { lock.withLock { values.append(value) } }
+}

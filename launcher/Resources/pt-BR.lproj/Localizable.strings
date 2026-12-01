@@ -115,6 +115,11 @@
 "activity.waitingSteam.detail" = "Se a Steam pedir sua senha, entre por lá. O jogo inicia quando a Steam estiver online.";
 "activity.waitingSteam.skip" = "Iniciar assim mesmo";
 "activity.preparing" = "Preparando o jogo…";
+"activity.shaders" = "Preparando shaders…";
+"activity.shaders.detail" = "%ld de %ld. Depois de uma atualização do app ou do macOS isso leva alguns minutos, uma vez; evita travadas na primeira partida em cada mapa.";
+"activity.shaders.skip" = "Pular";
+"shaders.skipped" = "Shaders não preparados: a primeira partida em cada mapa pode travar";
+"shaders.failed" = "Não foi possível preparar os shaders";
 "activity.starting" = "Iniciando o Counter-Strike 2…";
 
 "running.title" = "O Counter-Strike 2 está aberto";

@@ -6,7 +6,7 @@ import Observation
 /// Something the app is doing before the game starts, shown in place of the
 /// Play button.
 struct Activity: Equatable {
-    enum Action: Equatable { case cancel, skipSteamWait }
+    enum Action: Equatable { case cancel, skipSteamWait, skipShaders }
     var title: String
     var detail: String?
     var fraction: Double?
@@ -119,6 +119,8 @@ final class AppModel {
     private var installTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     private var skipSteamWait = false
+    private var shaderTask: Task<ShaderPreparation, Error>?
+    private var skippedShaders = false
     private var meter = RateMeter()
     private var lastUpdateCheck: (Date, Release?)?
     private var terminationObserver: NSObjectProtocol?
@@ -530,6 +532,40 @@ final class AppModel {
         skipSteamWait = true
     }
 
+    func skipShaders() {
+        skippedShaders = true
+        shaderTask?.cancel()
+    }
+
+    /// Before a start, Metal's shader cache is prepared from the record of
+    /// the game's pipelines: a moment when it holds them, a replay with its
+    /// progress after a change of driver or macOS, so that a first match does
+    /// not stop to compile them (docs/SHADER_CACHE_DECISION.md). It can be
+    /// skipped; a failure is said and does not keep the game from starting.
+    private func prepareShaders() async {
+        skippedShaders = false
+        activity = Activity(title: L("activity.shaders"), action: .skipShaders)
+        let host = self.host
+        let task = Task<ShaderPreparation, Error> {
+            try await host.prepareShaders { done, total in
+                Task { @MainActor in
+                    guard self.activity?.action == .skipShaders else { return }
+                    self.activity = Activity(title: L("activity.shaders"), detail: L("activity.shaders.detail", done, total),
+                                             fraction: total > 0 ? Double(done) / Double(total) : nil, action: .skipShaders)
+                }
+            }
+        }
+        shaderTask = task
+        defer { shaderTask = nil }
+        let result = await withTaskCancellationHandler { await task.result } onCancel: { task.cancel() }
+        switch result {
+        case .success, .failure(is CancellationError):
+            if skippedShaders { notice = Notice(kind: .info, title: L("shaders.skipped")) }
+        case let .failure(error):
+            notice = Notice(kind: .error, title: L("shaders.failed"), message: error.localizedDescription)
+        }
+    }
+
     private func runPlay() async {
         defer { if session == nil { activity = nil } }
         do {
@@ -563,6 +599,9 @@ final class AppModel {
             try await host.makeShims()
             await GameLauncher.applyFirstLaunchPreset(bundle: bundle, layout: layout, steam: steamPaths)
             GameLauncher.keepConsoleLog(layout: layout)
+            try Task.checkCancellation()
+
+            await prepareShaders()
             try Task.checkCancellation()
 
             activity = Activity(title: L("activity.starting"))

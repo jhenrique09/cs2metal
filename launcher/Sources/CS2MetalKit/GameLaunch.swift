@@ -51,6 +51,12 @@ public enum GameLauncher {
         environment["VK_DRIVER_FILES"] = bundle.icd.path
         environment["CS2METAL_STEAMCLIENT"] = steam.clientLibrary.path
         if !options.intro { environment["CS2METAL_NO_INTRO"] = "1" }
+        // The game records its pipelines, which the next start replays into
+        // Metal's shader cache when that cannot be trusted (HostTools.prepareShaders).
+        if bundle.hasShaderCache {
+            environment["CS2METAL_PIPELINE_LAYER"] = bundle.pipelineLayer.path
+            environment["CS2METAL_PIPELINE_CACHE"] = layout.pipelines.path
+        }
         // The overlay renderer is a universal library, so its arm64 half loads
         // into the native host. It finds its game by these two variables.
         if options.overlay, FileManager.default.fileExists(atPath: steam.overlayRenderer.path) {
