@@ -1848,6 +1848,7 @@ fn no_fullscreen_spaces() {
 /// Points the macOS Vulkan loader at the SDK's MoltenVK manifest, in the host
 /// environment, unless the owner names drivers.
 pub(crate) fn prepare_vulkan_environment() {
+    crate::pipelines::prepare();
     // MoltenVK compiles each shader with Metal's compiler, by default one at a
     // time. The renderer compiles pipelines on several threads, and a pipeline
     // seen for the first time stalls a frame until its shaders are compiled.

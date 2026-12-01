@@ -26,6 +26,7 @@ mod more;
 mod native;
 mod net;
 mod paths;
+mod pipelines;
 mod present;
 mod procfs;
 mod record;
