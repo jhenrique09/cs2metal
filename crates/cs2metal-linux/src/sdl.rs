@@ -170,6 +170,9 @@ extern "C" fn event_watch(record: *const Callback, event: *mut c_void) -> bool {
         // SAFETY: SDL passes the event it is adding.
         note_event("an event watch", unsafe { event_kind(event as u64) });
     }
+    if crate::input_trace::enabled() {
+        crate::input_trace::note_delivered("an event watch", event as u64);
+    }
     // SAFETY: the stub enters the guest's SDL_EventFilter.
     let f: EventFilter = unsafe { std::mem::transmute(record.stub as usize) };
     f(record.userdata, event)
@@ -537,9 +540,41 @@ extern "C" fn pump_events() {
     static REAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let f = cached(&REAL, "SDL_PumpEvents");
     if f != 0 {
+        let start = std::time::Instant::now();
         // SAFETY: the host library's SDL_PumpEvents.
         unsafe { std::mem::transmute::<usize, extern "C" fn()>(f)() };
+        if crate::input_trace::enabled() {
+            crate::input_trace::note_call(start.elapsed(), 0);
+        }
     }
+}
+
+/// `SDL_PeepEvents(events, count, action, first, last)`, for the input trace:
+/// the events taken (`SDL_GETEVENT`) are looked at.
+extern "C" fn peep_events_traced(
+    events: u64,
+    count: i32,
+    action: u32,
+    first: u32,
+    last: u32,
+) -> i32 {
+    /// `SDL_GETEVENT`.
+    const GET: u32 = 2;
+    static REAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let f = cached(&REAL, "SDL_PeepEvents");
+    if f == 0 {
+        return -1;
+    }
+    // SAFETY: the host library's SDL_PeepEvents.
+    let f =
+        unsafe { std::mem::transmute::<usize, extern "C" fn(u64, i32, u32, u32, u32) -> i32>(f) };
+    let got = f(events, count, action, first, last);
+    if action == GET && events != 0 {
+        for i in 0..u64::try_from(got.max(0)).unwrap_or(0) {
+            crate::input_trace::note_delivered("SDL_PeepEvents", events + 128 * i);
+        }
+    }
+    got
 }
 
 /// `SDL_PollEvent(event)`.
@@ -553,8 +588,16 @@ extern "C" fn poll_event(event: u64) -> bool {
     }
     static REAL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let f = cached(&REAL, "SDL_PollEvent");
+    if f == 0 {
+        return false;
+    }
+    let start = std::time::Instant::now();
     // SAFETY: the host library's SDL_PollEvent.
-    f != 0 && unsafe { std::mem::transmute::<usize, extern "C" fn(u64) -> bool>(f)(event) }
+    let got = unsafe { std::mem::transmute::<usize, extern "C" fn(u64) -> bool>(f)(event) };
+    if crate::input_trace::enabled() {
+        crate::input_trace::note_call(start.elapsed(), if got { event } else { 0 });
+    }
+    got
 }
 
 /// `SDL_WaitEventTimeout(event, timeout)`.
@@ -1891,6 +1934,89 @@ fn run_in_background() {
     keep_awake();
 }
 
+/// AppKit's `NSApplicationUpdateCycleEnabled`, registered before SDL creates
+/// the application when `CS2METAL_APPKIT_UPDATE_CYCLE` asks for it
+/// ([`crate::input_trace::update_cycle_choice`]): with it, an application
+/// linked with the macOS 26 SDK or newer gets its input once a display update.
+fn choose_update_cycle() {
+    let Some(enabled) = crate::input_trace::update_cycle_choice() else {
+        return;
+    };
+    // SAFETY: the Objective-C runtime's lookups by name, and messages with the
+    // signatures Foundation declares: the shared defaults, a number from a
+    // bool, a string from a C string, a dictionary of one entry, and
+    // registerDefaults:, which copies it.
+    unsafe {
+        let send = objc_msgSend as *const ();
+        let get = std::mem::transmute::<
+            *const (),
+            extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void,
+        >(send);
+        let number = std::mem::transmute::<
+            *const (),
+            extern "C" fn(*mut c_void, *mut c_void, bool) -> *mut c_void,
+        >(send);
+        let make = std::mem::transmute::<
+            *const (),
+            extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void,
+        >(send);
+        let pair = std::mem::transmute::<
+            *const (),
+            extern "C" fn(*mut c_void, *mut c_void, *mut c_void, *mut c_void) -> *mut c_void,
+        >(send);
+        let register = std::mem::transmute::<
+            *const (),
+            extern "C" fn(*mut c_void, *mut c_void, *mut c_void),
+        >(send);
+        let defaults_class = objc_getClass(c"NSUserDefaults".as_ptr());
+        let number_class = objc_getClass(c"NSNumber".as_ptr());
+        let string_class = objc_getClass(c"NSString".as_ptr());
+        let dictionary_class = objc_getClass(c"NSDictionary".as_ptr());
+        if defaults_class.is_null()
+            || number_class.is_null()
+            || string_class.is_null()
+            || dictionary_class.is_null()
+        {
+            return;
+        }
+        let defaults = get(
+            defaults_class,
+            sel_registerName(c"standardUserDefaults".as_ptr()),
+        );
+        let value = number(
+            number_class,
+            sel_registerName(c"numberWithBool:".as_ptr()),
+            enabled,
+        );
+        let key = make(
+            string_class,
+            sel_registerName(c"stringWithUTF8String:".as_ptr()),
+            c"NSApplicationUpdateCycleEnabled".as_ptr(),
+        );
+        if defaults.is_null() || value.is_null() || key.is_null() {
+            return;
+        }
+        let entry = pair(
+            dictionary_class,
+            sel_registerName(c"dictionaryWithObject:forKey:".as_ptr()),
+            value,
+            key,
+        );
+        if entry.is_null() {
+            return;
+        }
+        register(
+            defaults,
+            sel_registerName(c"registerDefaults:".as_ptr()),
+            entry,
+        );
+    }
+    eprintln!(
+        "cs2metal: AppKit's update cycle registered as {}",
+        if enabled { "on" } else { "off" }
+    );
+}
+
 /// `[[NSProcessInfo processInfo] beginActivityWithOptions:reason:]`, kept for
 /// the life of the process: user-initiated and latency-critical work, which
 /// App Nap leaves alone, letting the display sleep.
@@ -2118,6 +2244,7 @@ fn wrapper(name: &[u8]) -> Option<u64> {
         b"SDL_PumpEvents" => pump_events as *const (),
         b"SDL_WaitEventTimeout" => wait_event_timeout as *const (),
         b"SDL_WaitEvent" => wait_event as *const (),
+        b"SDL_PeepEvents" if crate::input_trace::enabled() => peep_events_traced as *const (),
         b"SDL_GetWindowFromID" if tracing() => changed_window_from_id as *const (),
         b"SDL_GetWindowID" if tracing() => changed_window_id as *const (),
         b"SDL_GetMouseFocus" if tracing() => changed_mouse_focus as *const (),
@@ -2176,6 +2303,7 @@ pub(crate) fn bind(table: u64, names: u64, count: u64) -> i64 {
         return crate::translate::ENOENT;
     }
     prepare_vulkan_environment();
+    choose_update_cycle();
     keep_window_on_focus_loss();
     no_fullscreen_spaces();
     run_in_background();

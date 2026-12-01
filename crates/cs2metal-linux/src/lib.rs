@@ -22,6 +22,7 @@ mod fds;
 mod gmem;
 mod hostcall;
 mod image_trace;
+mod input_trace;
 mod ipc;
 mod mmap;
 mod more;
