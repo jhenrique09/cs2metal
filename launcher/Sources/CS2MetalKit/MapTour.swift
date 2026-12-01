@@ -8,8 +8,29 @@ import Foundation
 public enum MapTour {
     /// The engine's remote console port for the tour (`-netconport`).
     public static let port: UInt16 = 29016
-    /// How long the tour stays on each map once the player is in it.
-    public static let stay: TimeInterval = 25
+    /// How long the tour stays on each map after its actions, while the
+    /// smokes and fires burn and the bots play.
+    public static let stay: TimeInterval = 10
+    /// The weapons the player is given and fires on each map, and the
+    /// grenades thrown: what they draw (view models, muzzle flashes, tracers,
+    /// smoke, fire, flashes, explosions) is compiled and recorded with the map.
+    public static let weapons = ["ak47", "m4a1_silencer", "awp", "deagle", "knife"]
+    public static let grenades = ["smokegrenade", "flashbang", "hegrenade", "molotov", "incgrenade", "decoy"]
+
+    /// The console commands of each map's actions, each with the seconds to
+    /// wait after it. Cheats are on for the session only, which is offline.
+    public static var actions: [(command: String, wait: TimeInterval)] {
+        var steps: [(String, TimeInterval)] = [
+            ("jointeam 3 1", 3), ("sv_cheats 1", 0.3), ("mp_warmup_pausetimer 1", 0.3), ("mp_freezetime 0", 0.3),
+        ]
+        for weapon in weapons {
+            steps += [("give weapon_\(weapon)", 0.6), ("use weapon_\(weapon)", 0.6), ("+attack", 0.8), ("-attack", 0.6)]
+        }
+        for grenade in grenades {
+            steps += [("give weapon_\(grenade)", 0.5), ("use weapon_\(grenade)", 1), ("+attack", 0.8), ("-attack", 2.5)]
+        }
+        return steps
+    }
     /// How long a map may take to load before the tour goes on without it.
     public static let loadTimeout: TimeInterval = 240
 
@@ -41,8 +62,9 @@ public enum MapTour {
     /// About how long a tour of `count` maps takes, in minutes.
     public static func minutes(_ count: Int) -> Int {
         // A map loads in about 25 s at the start and 5 to 10 s after (three
-        // maps took 121 s on an M1 Max, 30 November 2026).
-        max(1, Int(((Double(count) * (stay + 12) + 20) / 60).rounded(.up)))
+        // maps took 121 s on an M1 Max, 30 November 2026), then its actions.
+        let perMap = stay + 12 + actions.reduce(0) { $0 + $1.wait }
+        return max(1, Int(((Double(count) * perMap + 20) / 60).rounded(.up)))
     }
 }
 

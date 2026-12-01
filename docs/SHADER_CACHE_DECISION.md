@@ -67,9 +67,15 @@ what is drawn and needs a decision of its own.
    screen offers to record it, and its settings offer it at any time: the
    game starts offline (`-insecure`) without the Steam overlay, and the app
    takes it to each bomb and hostage map installed, with bots, through the
-   engine's remote console on the loopback interface (`-netconport`), joins a
-   team for 25 s on each, and quits it. A tour of three maps took two minutes
-   on an M1 Max and recorded 478 graphics pipelines.
+   engine's remote console on the loopback interface (`-netconport`), and
+   quits it. On each map the player joins a team, is given and fires five
+   weapons and throws each kind of grenade (smoke, flash, high explosive,
+   molotov, incendiary, decoy), with cheats on for that offline session only,
+   and stays while the smoke and fire burn. A tour of three maps without the
+   weapons took two minutes on an M1 Max and recorded 478 graphics pipelines;
+   the weapons and grenades added 63 more on de_dust2, in 86 s for the map.
+   These commands are sent only in the tour's offline session; nothing is
+   ever sent to a game that plays online.
 5. **Nothing recorded leaves the Mac.** The record holds the game's shaders.
    It is never tracked, never put in a release, and never sent anywhere.
 6. **Releases carry Fossilize** (the layer, `fossilize-replay`, and

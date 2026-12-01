@@ -496,8 +496,19 @@ struct MapTourTests {
     @Test func theTourStartsOnItsFirstMapWithTheRemoteConsole() {
         #expect(MapTour.arguments(first: "de_dust2") == "-netconport 29016 +map de_dust2")
         #expect(MapTour.minutes(0) == 1)
-        #expect(MapTour.minutes(3) == 3)
-        #expect(MapTour.minutes(16) == 11)
+        #expect(MapTour.minutes(1) == 2)
+        #expect((15...25).contains(MapTour.minutes(16)))
+    }
+
+    @Test func eachMapFiresEveryWeaponAndThrowsEveryGrenade() {
+        let commands = MapTour.actions.map(\.command)
+        #expect(commands.first == "jointeam 3 1")
+        for weapon in MapTour.weapons + MapTour.grenades {
+            #expect(commands.contains("give weapon_\(weapon)"))
+            #expect(commands.contains("use weapon_\(weapon)"))
+        }
+        #expect(commands.filter { $0 == "+attack" }.count == MapTour.weapons.count + MapTour.grenades.count)
+        #expect(commands.filter { $0 == "-attack" }.count == commands.filter { $0 == "+attack" }.count)
     }
 
     @Test func theConsoleLogIsReadAfterAPoint() throws {

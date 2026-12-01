@@ -639,8 +639,12 @@ final class AppModel {
                 guard arrived else { continue }
                 activity = step(L("tour.visiting", map, index + 1, maps.count))
                 try await Task.sleep(for: .seconds(3))
-                // In a team the player's own view is drawn too.
-                EngineConsole.send("jointeam 3 1")
+                // In a team the player's own view is drawn too; then the
+                // weapons and grenades, and what they draw.
+                for (command, wait) in MapTour.actions {
+                    EngineConsole.send(command)
+                    try await Task.sleep(for: .seconds(wait))
+                }
                 try await Task.sleep(for: .seconds(MapTour.stay))
                 visited += 1
             }
