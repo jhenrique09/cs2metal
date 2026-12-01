@@ -42,7 +42,10 @@ one day, not evidence of safety.
    build-independent: no per-build offsets and no change to game logic.
 3. **No gameplay changes and no advantage.** No memory reading or writing for
    game-state purposes, no overlays beyond Steam's, no macros, no input automation,
-   no wallhack-adjacent rendering changes.
+   no wallhack-adjacent rendering changes. One exception, by the owner's decision of
+   1 December 2026 ([decision](ASYNC_PIPELINES_DECISION.md)): draws whose
+   pipeline Metal is still compiling the first time it is ever used are left out
+   until it is ready, rather than holding the frame.
 4. **VAC is out of scope permanently.** The project never studies, disables,
    intercepts, spoofs, or works around Valve Anti-Cheat.
 5. **Steam authentication is Valve's.** The project never handles credentials,

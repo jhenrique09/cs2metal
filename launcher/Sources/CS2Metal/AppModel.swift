@@ -612,7 +612,7 @@ final class AppModel {
             try? Data().write(to: layout.consoleLog)
             let console = ConsoleLog(url: layout.consoleLog)
             let plan = GameLauncher.plan(bundle: bundle, layout: layout, steam: steamPaths, options: LaunchOptions(
-                online: false, extraArguments: MapTour.arguments(first: maps[0]), overlay: false))
+                online: false, extraArguments: MapTour.arguments(first: maps[0]), overlay: false, asyncPipelines: false))
             game = try await GameLauncher.start(plan)
             var visited = 0
             for (index, map) in maps.enumerated() {
@@ -707,7 +707,8 @@ final class AppModel {
 
             activity = Activity(title: L("activity.starting"))
             let plan = GameLauncher.plan(bundle: bundle, layout: layout, steam: steamPaths, options: LaunchOptions(
-                online: playsOnline, extraArguments: prefs.launchOptions, overlay: prefs.overlay))
+                online: playsOnline, extraArguments: prefs.launchOptions, overlay: prefs.overlay,
+                asyncPipelines: prefs.asyncPipelines))
             guard bundle.hasHost else { throw SetupError.hostMissing }
             let app = try await GameLauncher.start(plan)
             session = Session(app: app, plan: plan, started: Date())

@@ -32,6 +32,10 @@ struct SettingsView: View {
                         Text(L("settings.overlay"))
                         Text(L("settings.overlay.detail"))
                     }
+                    Toggle(isOn: $prefs.asyncPipelines) {
+                        Text(L("settings.asyncPipelines"))
+                        Text(L("settings.asyncPipelines.detail"))
+                    }
                     LabeledContent(L("settings.launchOptions")) {
                         TextField(L("settings.launchOptions"), text: $prefs.launchOptions, prompt: Text("+fps_max 0"))
                             .labelsHidden()

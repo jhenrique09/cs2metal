@@ -1,0 +1,780 @@
+//! Graphics pipelines compiled without holding a frame
+//! (docs/ASYNC_PIPELINES_DECISION.md).
+//!
+//! A pipeline Metal must compile holds the frame that creates it until Metal is
+//! done: up to seconds for one, and a first match on a map creates hundreds.
+//! Here `vkCreateGraphicsPipelines` copies what the game hands it and creates
+//! the pipeline on a worker thread. When the worker is done within [`WAIT`], as
+//! it is for every pipeline Metal's cache holds, the game gets the pipeline as
+//! before. When it is not, the game gets a stand-in handle at once, and the
+//! draws recorded while the stand-in's pipeline is still compiling are left
+//! out: the objects they draw appear a few frames late. Once the worker is
+//! done, binding the stand-in binds the pipeline.
+//!
+//! Only graphics pipelines are deferred, and only those whose description this
+//! module can copy whole; any other is created as before. Compute pipelines
+//! always are: their work feeds later passes, and leaving it out would draw
+//! wrong rather than late. The Rosetta host, whose guest records commands on
+//! its own side of the bridge, keeps the old way.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
+use std::time::Duration;
+
+/// How long the game waits for a worker before it gets a stand-in. A pipeline
+/// Metal's cache holds takes about a millisecond; one Metal compiles, 50 ms to
+/// over a second.
+pub(crate) const WAIT: Duration = Duration::from_millis(20);
+/// Workers creating pipelines at once. Two at the utility class, measured
+/// beside four at the game's own class on 1 December 2026, held presents as
+/// long and took 101 s instead of 73 s to compile a cold match's pipelines,
+/// leaving draws out longer.
+const WORKERS: usize = 4;
+
+const VK_SUCCESS: i32 = 0;
+const BIND_POINT_GRAPHICS: u32 = 0;
+
+/// Whether pipelines are deferred: unless `CS2METAL_ASYNC_PIPELINES=0`, on the
+/// native host.
+pub(crate) fn enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("CS2METAL_ASYNC_PIPELINES").map_or(true, |v| v != "0")
+            && !crate::record::enabled()
+    })
+}
+
+// --- Copying a description -------------------------------------------------------
+
+/// A copy of a `VkGraphicsPipelineCreateInfo` and everything it points to, in
+/// memory of its own, so that a worker can use it after the game's call has
+/// returned and the game has reused its own.
+pub(crate) struct Owned {
+    chunks: Vec<Box<[u64]>>,
+    info: u64,
+}
+
+// SAFETY: the copy is plain memory owned by the value; nothing else refers to it.
+unsafe impl Send for Owned {}
+
+impl std::fmt::Debug for Owned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Owned({} chunks)", self.chunks.len())
+    }
+}
+
+impl Owned {
+    pub(crate) fn info(&self) -> u64 {
+        self.info
+    }
+
+    /// `len` bytes of fresh memory, eight-byte aligned, zeroed.
+    fn alloc(&mut self, len: usize) -> u64 {
+        let mut chunk = vec![0u64; len.div_ceil(8).max(1)].into_boxed_slice();
+        let at = chunk.as_mut_ptr() as u64;
+        self.chunks.push(chunk);
+        at
+    }
+
+    /// A copy of `len` bytes at `from`, or 0 for a null pointer.
+    ///
+    /// # Safety
+    /// `from` is null or readable for `len` bytes.
+    unsafe fn bytes(&mut self, from: u64, len: usize) -> u64 {
+        if from == 0 {
+            return 0;
+        }
+        let to = self.alloc(len);
+        // SAFETY: the caller's promise for `from`; `to` was just made that long.
+        unsafe { std::ptr::copy_nonoverlapping(from as *const u8, to as *mut u8, len) };
+        to
+    }
+
+    /// A copy of the NUL-terminated string at `from`.
+    ///
+    /// # Safety
+    /// `from` is null or a NUL-terminated string.
+    unsafe fn string(&mut self, from: u64) -> u64 {
+        if from == 0 {
+            return 0;
+        }
+        // SAFETY: the caller's promise.
+        let len = unsafe { std::ffi::CStr::from_ptr(from as *const std::ffi::c_char) }
+            .to_bytes_with_nul()
+            .len();
+        // SAFETY: that many bytes are the string.
+        unsafe { self.bytes(from, len) }
+    }
+}
+
+/// Reads a field of a structure.
+///
+/// # Safety
+/// `at + offset` is readable for a `T`.
+unsafe fn read<T: Copy>(at: u64, offset: u64) -> T {
+    // SAFETY: the caller's promise.
+    unsafe { std::ptr::read_unaligned((at + offset) as *const T) }
+}
+
+/// Writes a field of a structure the copy owns.
+///
+/// # Safety
+/// `at + offset` is in a copy's memory and writable for a `T`.
+unsafe fn write<T>(at: u64, offset: u64, value: T) {
+    // SAFETY: the caller's promise.
+    unsafe { std::ptr::write_unaligned((at + offset) as *mut T, value) }
+}
+
+/// Vulkan structure types this copier knows.
+mod s_type {
+    pub const SHADER_STAGE: u32 = 18;
+    pub const VERTEX_INPUT: u32 = 19;
+    pub const INPUT_ASSEMBLY: u32 = 20;
+    pub const TESSELLATION: u32 = 21;
+    pub const VIEWPORT: u32 = 22;
+    pub const RASTERIZATION: u32 = 23;
+    pub const MULTISAMPLE: u32 = 24;
+    pub const DEPTH_STENCIL: u32 = 25;
+    pub const COLOR_BLEND: u32 = 26;
+    pub const DYNAMIC: u32 = 27;
+    pub const GRAPHICS_PIPELINE: u32 = 28;
+    pub const RENDERING: u32 = 1_000_044_002;
+}
+
+/// Copies a sub-structure that points to nothing but an empty chain: its
+/// address in the copy, or `None` if it is not of `kind` or chains anything.
+///
+/// # Safety
+/// `from` is null or a structure of at least `size` bytes.
+unsafe fn plain(owned: &mut Owned, from: u64, kind: u32, size: usize) -> Option<u64> {
+    if from == 0 {
+        return Some(0);
+    }
+    // SAFETY: a Vulkan structure starts with its type and its chain.
+    let (ty, next) = unsafe { (read::<u32>(from, 0), read::<u64>(from, 8)) };
+    if ty != kind || next != 0 {
+        return None;
+    }
+    // SAFETY: the caller's promise of the size.
+    Some(unsafe { owned.bytes(from, size) })
+}
+
+/// Copies an array a copied structure points to, and points the copy at it.
+///
+/// # Safety
+/// `at` is a structure in the copy; its pointer at `pointer` is null or an
+/// array of `count` elements of `size` bytes.
+unsafe fn array(owned: &mut Owned, at: u64, pointer: u64, count: u64, size: usize) {
+    // SAFETY: the caller's promises.
+    unsafe {
+        let from = read::<u64>(at, pointer);
+        let to = if count == 0 {
+            0
+        } else {
+            owned.bytes(from, count as usize * size)
+        };
+        write(at, pointer, to);
+    }
+}
+
+/// A copy of a `VkGraphicsPipelineCreateInfo` the game hands the driver, or
+/// `None` where it holds anything this copier does not know, which is then
+/// created as before. The game's pipelines (seen 30 November 2026) chain only
+/// a `VkPipelineRenderingCreateInfo`, and set no flags.
+///
+/// # Safety
+/// `info` is a valid `VkGraphicsPipelineCreateInfo`, as the game hands it.
+pub(crate) unsafe fn copy(info: u64) -> Option<Owned> {
+    let mut owned = Owned {
+        chunks: Vec::new(),
+        info: 0,
+    };
+    // SAFETY: the caller's promise; every pointer below is one the structure
+    // holds, of the type and length Vulkan says, and every write is into the
+    // copy just made.
+    unsafe {
+        if read::<u32>(info, 0) != s_type::GRAPHICS_PIPELINE || read::<u32>(info, 16) != 0 {
+            return None;
+        }
+        let top = owned.bytes(info, 144);
+        owned.info = top;
+
+        // The chain: rendering formats only.
+        let mut link_at = top + 8;
+        let mut next = read::<u64>(info, 8);
+        while next != 0 {
+            if read::<u32>(next, 0) != s_type::RENDERING {
+                return None;
+            }
+            let copy = owned.bytes(next, 40);
+            array(&mut owned, copy, 24, u64::from(read::<u32>(copy, 20)), 4);
+            write(link_at, 0, copy);
+            link_at = copy + 8;
+            next = read::<u64>(next, 8);
+        }
+
+        // The stages: an array of structures, each with a name and maybe
+        // specialization constants.
+        let stage_count = u64::from(read::<u32>(top, 20));
+        let stages_from = read::<u64>(top, 24);
+        let stages = owned.bytes(stages_from, stage_count as usize * 48);
+        write(top, 24, stages);
+        for i in 0..stage_count {
+            let stage = stages + i * 48;
+            if read::<u32>(stage, 0) != s_type::SHADER_STAGE || read::<u64>(stage, 8) != 0 {
+                return None;
+            }
+            let name = owned.string(read::<u64>(stage, 32));
+            write(stage, 32, name);
+            let spec_from = read::<u64>(stage, 40);
+            if spec_from != 0 {
+                let spec = owned.bytes(spec_from, 32);
+                array(&mut owned, spec, 8, u64::from(read::<u32>(spec, 0)), 16);
+                let data_size = read::<u64>(spec, 16);
+                let data = owned.bytes(read::<u64>(spec, 24), data_size as usize);
+                write(spec, 24, data);
+                write(stage, 40, spec);
+            }
+        }
+
+        // The fixed states, each copied whole, with the arrays they point to.
+        let vertex = plain(&mut owned, read(top, 32), s_type::VERTEX_INPUT, 48)?;
+        if vertex != 0 {
+            array(
+                &mut owned,
+                vertex,
+                24,
+                u64::from(read::<u32>(vertex, 20)),
+                12,
+            );
+            array(
+                &mut owned,
+                vertex,
+                40,
+                u64::from(read::<u32>(vertex, 32)),
+                16,
+            );
+        }
+        write(top, 32, vertex);
+        let assembly = plain(&mut owned, read(top, 40), s_type::INPUT_ASSEMBLY, 32)?;
+        write(top, 40, assembly);
+        let tessellation = plain(&mut owned, read(top, 48), s_type::TESSELLATION, 24)?;
+        write(top, 48, tessellation);
+        let viewport = plain(&mut owned, read(top, 56), s_type::VIEWPORT, 48)?;
+        if viewport != 0 {
+            array(
+                &mut owned,
+                viewport,
+                24,
+                u64::from(read::<u32>(viewport, 20)),
+                24,
+            );
+            array(
+                &mut owned,
+                viewport,
+                40,
+                u64::from(read::<u32>(viewport, 32)),
+                16,
+            );
+        }
+        write(top, 56, viewport);
+        let raster = plain(&mut owned, read(top, 64), s_type::RASTERIZATION, 64)?;
+        write(top, 64, raster);
+        let multisample = plain(&mut owned, read(top, 72), s_type::MULTISAMPLE, 48)?;
+        if multisample != 0 {
+            // One 32-bit word of the mask for every 32 samples.
+            let samples = u64::from(read::<u32>(multisample, 20));
+            array(&mut owned, multisample, 32, samples.div_ceil(32), 4);
+        }
+        write(top, 72, multisample);
+        let depth = plain(&mut owned, read(top, 80), s_type::DEPTH_STENCIL, 104)?;
+        write(top, 80, depth);
+        let blend = plain(&mut owned, read(top, 88), s_type::COLOR_BLEND, 56)?;
+        if blend != 0 {
+            array(&mut owned, blend, 32, u64::from(read::<u32>(blend, 28)), 32);
+        }
+        write(top, 88, blend);
+        let dynamic = plain(&mut owned, read(top, 96), s_type::DYNAMIC, 32)?;
+        if dynamic != 0 {
+            array(
+                &mut owned,
+                dynamic,
+                24,
+                u64::from(read::<u32>(dynamic, 20)),
+                4,
+            );
+        }
+        write(top, 96, dynamic);
+        // A derivative names its base by handle; none is deferred.
+        if read::<u64>(top, 128) != 0 {
+            return None;
+        }
+    }
+    Some(owned)
+}
+
+// --- Workers and stand-ins -------------------------------------------------------
+
+/// The pipeline a worker made, when it is done.
+type Made = Option<(i32, u64)>;
+
+/// What a creation and the game share: the worker's result, and the stand-in
+/// the game got if it stopped waiting.
+#[derive(Debug, Default)]
+struct Slot {
+    made: Made,
+    stand_in: Option<u64>,
+}
+
+struct Job {
+    device: u64,
+    create: u64,
+    destroy: u64,
+    info: Owned,
+    slot: Arc<(Mutex<Slot>, Condvar)>,
+}
+
+/// A stand-in's pipeline: still compiling, made, or failed; and whether the
+/// game destroyed the stand-in meanwhile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pipeline {
+    Compiling { destroyed: bool },
+    Made(u64),
+    Failed,
+}
+
+/// The stand-ins the game holds, by handle.
+static STAND_INS: Mutex<Option<HashMap<u64, Pipeline>>> = Mutex::new(None);
+/// How many stand-ins exist: binds look a pipeline up only when any does.
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+/// The command buffers whose bound pipeline is still compiling: their draws
+/// are left out.
+static SKIPPING: Mutex<Option<HashSet<u64>>> = Mutex::new(None);
+static SKIPPING_ANY: AtomicUsize = AtomicUsize::new(0);
+/// What was deferred and left out, for the log.
+static DEFERRED: AtomicU64 = AtomicU64::new(0);
+static SKIPPED_DRAWS: AtomicU64 = AtomicU64::new(0);
+
+fn workers() -> &'static Mutex<mpsc::Sender<Job>> {
+    static QUEUE: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let (send, receive) = mpsc::channel::<Job>();
+        let receive = Arc::new(Mutex::new(receive));
+        for i in 0..WORKERS {
+            let receive = Arc::clone(&receive);
+            let _ = std::thread::Builder::new()
+                .name(format!("cs2metal-pipelines-{i}"))
+                .spawn(move || {
+                    loop {
+                        let job = match receive.lock() {
+                            Ok(r) => match r.recv() {
+                                Ok(job) => job,
+                                Err(_) => return,
+                            },
+                            Err(_) => return,
+                        };
+                        run(job);
+                    }
+                });
+        }
+        Mutex::new(send)
+    })
+}
+
+/// A worker's part: creates the pipeline, then hands it to whoever holds the
+/// slot, or to the stand-in table if the game stopped waiting.
+fn run(job: Job) {
+    // SAFETY: the loader's vkCreateGraphicsPipelines, with one description
+    // this module owns; no pipeline cache, so that no worker shares one the
+    // game may use from its own threads.
+    let create: extern "C" fn(u64, u64, u32, u64, u64, *mut u64) -> i32 =
+        unsafe { std::mem::transmute(job.create as usize) };
+    let mut pipeline = 0u64;
+    let started = std::time::Instant::now();
+    let result = create(job.device, 0, 1, job.info.info(), 0, &mut pipeline);
+    drop(job.info);
+    let (lock, done) = &*job.slot;
+    let Ok(mut slot) = lock.lock() else { return };
+    slot.made = Some((result, pipeline));
+    if let Some(stand_in) = slot.stand_in {
+        crate::pipelines::compiled_late(started.elapsed());
+        let mut table = STAND_INS.lock().ok();
+        let entry = table
+            .as_mut()
+            .and_then(|t| t.as_mut())
+            .and_then(|t| t.get_mut(&stand_in));
+        match entry {
+            Some(Pipeline::Compiling { destroyed: true }) => {
+                destroy_real(job.destroy, job.device, result, pipeline);
+                if let Some(t) = table.as_mut().and_then(|t| t.as_mut()) {
+                    t.remove(&stand_in);
+                }
+                forget_stand_in(stand_in);
+            }
+            Some(entry) => {
+                *entry = if result == VK_SUCCESS {
+                    Pipeline::Made(pipeline)
+                } else {
+                    Pipeline::Failed
+                };
+            }
+            None => destroy_real(job.destroy, job.device, result, pipeline),
+        }
+    }
+    done.notify_all();
+}
+
+fn destroy_real(destroy: u64, device: u64, result: i32, pipeline: u64) {
+    if result == VK_SUCCESS && pipeline != 0 && destroy != 0 {
+        // SAFETY: the loader's vkDestroyPipeline, for a pipeline a worker made.
+        let destroy: extern "C" fn(u64, u64, u64) =
+            unsafe { std::mem::transmute(destroy as usize) };
+        destroy(device, pipeline, 0);
+    }
+}
+
+/// A handle no driver object has: the address of a box of its own, kept until
+/// the stand-in is destroyed.
+fn new_stand_in() -> u64 {
+    LIVE.fetch_add(1, Ordering::AcqRel);
+    Box::into_raw(Box::new(0u64)) as u64
+}
+
+fn forget_stand_in(stand_in: u64) {
+    LIVE.fetch_sub(1, Ordering::AcqRel);
+    // SAFETY: a stand-in is the address new_stand_in leaked, given back once.
+    drop(unsafe { Box::from_raw(stand_in as *mut u64) });
+}
+
+/// Creates one graphics pipeline from a copied description: the pipeline, if
+/// the worker is done within [`WAIT`], else a stand-in. `None` when nothing
+/// could be queued, which the caller then creates as before.
+pub(crate) fn create(device: u64, create: u64, destroy: u64, info: Owned) -> Option<(i32, u64)> {
+    let slot = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
+    let job = Job {
+        device,
+        create,
+        destroy,
+        info,
+        slot: Arc::clone(&slot),
+    };
+    workers().lock().ok()?.send(job).ok()?;
+    let (lock, done) = &*slot;
+    let guard = lock.lock().ok()?;
+    let (mut guard, _) = done
+        .wait_timeout_while(guard, WAIT, |s| s.made.is_none())
+        .ok()?;
+    if let Some(made) = guard.made {
+        return Some(made);
+    }
+    let stand_in = new_stand_in();
+    guard.stand_in = Some(stand_in);
+    if let Ok(mut table) = STAND_INS.lock() {
+        table
+            .get_or_insert_with(HashMap::new)
+            .insert(stand_in, Pipeline::Compiling { destroyed: false });
+    }
+    DEFERRED.fetch_add(1, Ordering::Relaxed);
+    Some((VK_SUCCESS, stand_in))
+}
+
+/// `VK_OBJECT_TYPE_PIPELINE`, for the debug names a game gives objects.
+pub(crate) const OBJECT_TYPE_PIPELINE: u32 = 19;
+
+/// What a debug name of a pipeline names: the pipeline itself, a stand-in's
+/// pipeline once made, or nothing (the name is dropped) while it compiles.
+pub(crate) fn named_object(object_type: u32, handle: u64) -> Option<u64> {
+    if object_type != OBJECT_TYPE_PIPELINE {
+        return Some(handle);
+    }
+    resolve(handle)
+}
+
+/// Pipelines left to the workers and draws left out so far.
+pub(crate) fn counts() -> (u64, u64) {
+    (
+        DEFERRED.load(Ordering::Relaxed),
+        SKIPPED_DRAWS.load(Ordering::Relaxed),
+    )
+}
+
+/// What a bind of `pipeline` binds: the pipeline itself, a stand-in's
+/// pipeline once made, or nothing while it compiles (or failed).
+pub(crate) fn resolve(pipeline: u64) -> Option<u64> {
+    if LIVE.load(Ordering::Acquire) == 0 {
+        return Some(pipeline);
+    }
+    let table = STAND_INS.lock().ok()?;
+    match table.as_ref().and_then(|t| t.get(&pipeline)) {
+        None => Some(pipeline),
+        Some(Pipeline::Made(real)) => Some(*real),
+        Some(Pipeline::Compiling { .. } | Pipeline::Failed) => None,
+    }
+}
+
+/// `vkDestroyPipeline` of a stand-in: true if it was one. Its pipeline is
+/// destroyed now, or by the worker when it is done.
+pub(crate) fn destroy(device: u64, destroy: u64, pipeline: u64) -> bool {
+    if LIVE.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    let Ok(mut table) = STAND_INS.lock() else {
+        return false;
+    };
+    let Some(table) = table.as_mut() else {
+        return false;
+    };
+    match table.get(&pipeline).copied() {
+        None => false,
+        Some(Pipeline::Compiling { .. }) => {
+            table.insert(pipeline, Pipeline::Compiling { destroyed: true });
+            true
+        }
+        Some(Pipeline::Made(real)) => {
+            table.remove(&pipeline);
+            destroy_real(destroy, device, VK_SUCCESS, real);
+            forget_stand_in(pipeline);
+            true
+        }
+        Some(Pipeline::Failed) => {
+            table.remove(&pipeline);
+            forget_stand_in(pipeline);
+            true
+        }
+    }
+}
+
+/// A graphics bind on a command buffer: whether its draws are left out from
+/// here until the next bind.
+pub(crate) fn note_bind(command_buffer: u64, bind_point: u32, skip: bool) {
+    if bind_point != BIND_POINT_GRAPHICS {
+        return;
+    }
+    if !skip && SKIPPING_ANY.load(Ordering::Acquire) == 0 {
+        return;
+    }
+    let Ok(mut set) = SKIPPING.lock() else { return };
+    let set = set.get_or_insert_with(HashSet::new);
+    let changed = if skip {
+        set.insert(command_buffer)
+    } else {
+        set.remove(&command_buffer)
+    };
+    if changed {
+        SKIPPING_ANY.store(set.len(), Ordering::Release);
+    }
+}
+
+/// Whether a draw on this command buffer is left out.
+pub(crate) fn skips(command_buffer: u64) -> bool {
+    if SKIPPING_ANY.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    let skip = SKIPPING
+        .lock()
+        .ok()
+        .is_some_and(|s| s.as_ref().is_some_and(|s| s.contains(&command_buffer)));
+    if skip {
+        SKIPPED_DRAWS.fetch_add(1, Ordering::Relaxed);
+    }
+    skip
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Builds the bytes of a structure: `size` bytes, its type at 0.
+    fn structure(kind: u32, size: usize) -> Vec<u64> {
+        let mut v = vec![0u64; size.div_ceil(8)];
+        v[0] = u64::from(kind);
+        v
+    }
+
+    fn put<T>(v: &mut [u64], offset: usize, value: T) {
+        // SAFETY: the offset is inside the test's own buffer.
+        unsafe {
+            std::ptr::write_unaligned((v.as_mut_ptr() as *mut u8).add(offset) as *mut T, value)
+        };
+    }
+
+    fn get<T: Copy>(at: u64, offset: u64) -> T {
+        // SAFETY: the test reads inside a copy it holds.
+        unsafe { read(at, offset) }
+    }
+
+    /// A description shaped like the game's: two stages, vertex input,
+    /// multisampling, blending, dynamic state, rendering formats.
+    struct Game {
+        top: Vec<u64>,
+        _parts: Vec<Vec<u64>>,
+        _names: Vec<std::ffi::CString>,
+    }
+
+    fn game_like() -> Game {
+        let mut parts = Vec::new();
+        let names = vec![c"main_vs".to_owned(), c"main_ps".to_owned()];
+        let mut keep = |v: Vec<u64>| {
+            let at = v.as_ptr() as u64;
+            parts.push(v);
+            at
+        };
+        let mut stages = vec![0u64; 12];
+        for (i, name) in names.iter().enumerate() {
+            put(&mut stages, i * 48, s_type::SHADER_STAGE);
+            put(&mut stages, i * 48 + 20, 1u32 << (i * 4));
+            put(&mut stages, i * 48 + 24, 0x1000 + i as u64);
+            put(&mut stages, i * 48 + 32, name.as_ptr() as u64);
+        }
+        let stages = keep(stages);
+        let bindings = keep(vec![0x0000_000c_0000_0000, 0, 0]);
+        let attributes = keep(vec![0x0000_006a_0000_0000, 0]);
+        let mut vertex = structure(s_type::VERTEX_INPUT, 48);
+        put(&mut vertex, 20, 1u32);
+        put(&mut vertex, 24, bindings);
+        put(&mut vertex, 32, 1u32);
+        put(&mut vertex, 40, attributes);
+        let vertex = keep(vertex);
+        let mask = keep(vec![0xffff_ffff]);
+        let mut multisample = structure(s_type::MULTISAMPLE, 48);
+        put(&mut multisample, 20, 2u32);
+        put(&mut multisample, 32, mask);
+        let multisample = keep(multisample);
+        let attachments = keep(vec![0x0f0f_0f0f; 4]);
+        let mut blend = structure(s_type::COLOR_BLEND, 56);
+        put(&mut blend, 28, 1u32);
+        put(&mut blend, 32, attachments);
+        let blend = keep(blend);
+        let states = keep(vec![0x0000_0004_0000_0003, 0x0000_0006_0000_0005]);
+        let mut dynamic = structure(s_type::DYNAMIC, 32);
+        put(&mut dynamic, 20, 4u32);
+        put(&mut dynamic, 24, states);
+        let dynamic = keep(dynamic);
+        let raster = keep(structure(s_type::RASTERIZATION, 64));
+        let assembly = keep(structure(s_type::INPUT_ASSEMBLY, 32));
+        let viewport = keep(structure(s_type::VIEWPORT, 48));
+        let formats = keep(vec![0x0000_0061_0000_0025]);
+        let mut rendering = structure(s_type::RENDERING, 40);
+        put(&mut rendering, 20, 2u32);
+        put(&mut rendering, 24, formats);
+        put(&mut rendering, 32, 126u32);
+        let rendering = keep(rendering);
+        let mut top = structure(s_type::GRAPHICS_PIPELINE, 144);
+        put(&mut top, 8, rendering);
+        put(&mut top, 20, 2u32);
+        put(&mut top, 24, stages);
+        put(&mut top, 32, vertex);
+        put(&mut top, 40, assembly);
+        put(&mut top, 56, viewport);
+        put(&mut top, 64, raster);
+        put(&mut top, 72, multisample);
+        put(&mut top, 88, blend);
+        put(&mut top, 96, dynamic);
+        put(&mut top, 104, 0xabcdu64);
+        put(&mut top, 136, -1i32);
+        Game {
+            top,
+            _parts: parts,
+            _names: names,
+        }
+    }
+
+    #[test]
+    fn a_description_like_the_game_s_is_copied_whole() {
+        let game = game_like();
+        let original = game.top.as_ptr() as u64;
+        // SAFETY: a valid description built above.
+        let owned = unsafe { copy(original) }.expect("copied");
+        let top = owned.info();
+        assert_ne!(top, original);
+        assert_eq!(get::<u32>(top, 0), s_type::GRAPHICS_PIPELINE);
+        assert_eq!(get::<u64>(top, 104), 0xabcd, "the layout");
+        assert_eq!(get::<i32>(top, 136), -1);
+        // Every pointer now points into the copy, at the same contents.
+        let stages = get::<u64>(top, 24);
+        assert_ne!(stages, get::<u64>(original, 24));
+        let name = get::<u64>(stages + 48, 32);
+        // SAFETY: the copied name, NUL-terminated.
+        let name = unsafe { std::ffi::CStr::from_ptr(name as *const std::ffi::c_char) };
+        assert_eq!(name, c"main_ps");
+        assert_eq!(get::<u64>(stages + 48, 24), 0x1001, "the module");
+        let vertex = get::<u64>(top, 32);
+        assert_eq!(get::<u64>(get::<u64>(vertex, 40), 0), 0x0000_006a_0000_0000);
+        let multisample = get::<u64>(top, 72);
+        assert_eq!(get::<u32>(get::<u64>(multisample, 32), 0), 0xffff_ffff);
+        let blend = get::<u64>(top, 88);
+        assert_eq!(get::<u64>(get::<u64>(blend, 32), 24), 0x0f0f_0f0f);
+        let dynamic = get::<u64>(top, 96);
+        assert_eq!(get::<u32>(get::<u64>(dynamic, 24), 12), 6);
+        let rendering = get::<u64>(top, 8);
+        assert_ne!(rendering, get::<u64>(original, 8));
+        assert_eq!(get::<u32>(get::<u64>(rendering, 24), 4), 0x61);
+        assert_eq!(get::<u32>(rendering, 32), 126);
+        assert_eq!(get::<u64>(top, 48), 0, "no tessellation");
+        assert_eq!(get::<u64>(top, 80), 0, "no depth state");
+        drop(game);
+        // The copy outlives the game's own memory.
+        assert_eq!(
+            get::<u32>(get::<u64>(get::<u64>(owned.info(), 96), 24), 0),
+            3
+        );
+    }
+
+    #[test]
+    fn what_the_copier_does_not_know_is_left_to_the_old_way() {
+        let mut game = game_like();
+        put(&mut game.top, 16, 1u32);
+        // SAFETY: a valid description.
+        assert!(unsafe { copy(game.top.as_ptr() as u64) }.is_none(), "flags");
+        let mut game = game_like();
+        let mut other = structure(1_000_192_000, 32);
+        put(&mut other, 8, 0u64);
+        put(&mut game.top, 8, other.as_ptr() as u64);
+        // SAFETY: a valid description with an unknown chain.
+        let copied = unsafe { copy(game.top.as_ptr() as u64) };
+        assert!(copied.is_none(), "an unknown chained structure");
+        let mut game = game_like();
+        put(&mut game.top, 128, 0x99u64);
+        // SAFETY: a valid description naming a base pipeline.
+        let copied = unsafe { copy(game.top.as_ptr() as u64) };
+        assert!(copied.is_none(), "a derivative");
+        let compute = structure(29, 96);
+        // SAFETY: a structure of another type.
+        let copied = unsafe { copy(compute.as_ptr() as u64) };
+        assert!(copied.is_none(), "not a graphics pipeline");
+    }
+
+    #[test]
+    fn draws_are_left_out_only_on_a_command_buffer_bound_to_a_compiling_pipeline() {
+        assert!(!skips(0x51));
+        note_bind(0x51, BIND_POINT_GRAPHICS, true);
+        note_bind(0x52, 1, true);
+        assert!(skips(0x51));
+        assert!(!skips(0x52), "a compute bind skips nothing");
+        assert!(!skips(0x53));
+        note_bind(0x51, BIND_POINT_GRAPHICS, false);
+        assert!(!skips(0x51));
+    }
+
+    #[test]
+    fn a_stand_in_resolves_once_its_pipeline_is_made_and_is_destroyed_once() {
+        let stand_in = new_stand_in();
+        STAND_INS
+            .lock()
+            .expect("lock")
+            .get_or_insert_with(HashMap::new)
+            .insert(stand_in, Pipeline::Compiling { destroyed: false });
+        assert_eq!(resolve(stand_in), None);
+        assert_eq!(resolve(0x777), Some(0x777), "another pipeline is itself");
+        STAND_INS
+            .lock()
+            .expect("lock")
+            .as_mut()
+            .expect("table")
+            .insert(stand_in, Pipeline::Made(0x4242));
+        assert_eq!(resolve(stand_in), Some(0x4242));
+        assert!(destroy(0, 0, stand_in), "a made stand-in");
+        assert!(!destroy(0, 0, stand_in), "only once");
+    }
+}

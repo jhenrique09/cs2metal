@@ -29,12 +29,17 @@ public struct LaunchOptions: Sendable, Equatable {
     /// into a game it starts (Shift-Tab, and the pages the game opens in Steam).
     public var overlay: Bool
     public var intro: Bool
+    /// A pipeline Metal must compile does not hold the frame: what it draws
+    /// appears a few frames late, the first time (docs/ASYNC_PIPELINES_DECISION.md).
+    public var asyncPipelines: Bool
 
-    public init(online: Bool = true, extraArguments: String = "", overlay: Bool = true, intro: Bool = false) {
+    public init(online: Bool = true, extraArguments: String = "", overlay: Bool = true, intro: Bool = false,
+                asyncPipelines: Bool = true) {
         self.online = online
         self.extraArguments = extraArguments
         self.overlay = overlay
         self.intro = intro
+        self.asyncPipelines = asyncPipelines
     }
 }
 
@@ -51,6 +56,7 @@ public enum GameLauncher {
         environment["VK_DRIVER_FILES"] = bundle.icd.path
         environment["CS2METAL_STEAMCLIENT"] = steam.clientLibrary.path
         if !options.intro { environment["CS2METAL_NO_INTRO"] = "1" }
+        environment["CS2METAL_ASYNC_PIPELINES"] = options.asyncPipelines ? "1" : "0"
         // The game records its pipelines, which the next start replays into
         // Metal's shader cache when that cannot be trusted (HostTools.prepareShaders).
         if bundle.hasShaderCache {

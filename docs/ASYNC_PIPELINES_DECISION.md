@@ -1,0 +1,82 @@
+# Decision: compile new graphics pipelines without holding the frame
+
+## Status
+
+Accepted on 1 December 2026 by the project owner, as the fourth layer of the
+plan the [shader cache decision](SHADER_CACHE_DECISION.md) covers the first
+three of. The owner chose it over leaving it out and over a faster compile
+that would leave every draw in, knowing that it changes what is drawn. It
+amends rule 3 of the [anti-cheat and integrity
+policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) for this one case.
+
+## Context
+
+- **What no record covers still holds a frame.** After the shader cache's
+  replay, a first match compiles only the pipelines no earlier session
+  reached, but each of those still holds the frame that creates it until Metal
+  is done: 700 ms for 24 new pipelines in one measured boot, and seconds in a
+  boot with an empty cache ([measurement](SHADER_CACHE_MEASUREMENT_2026-11-30.md)).
+  Online, a long enough hold loses the match. (CONFIRMED)
+- **The renderer creates a pipeline when it first needs it**, on the thread
+  that records the frame. MoltenVK compiles in `vkCreateGraphicsPipelines` and
+  returns only when Metal is done. (CONFIRMED from MoltenVK's source at the
+  pinned commit)
+- **Other translation layers answer this by drawing late.** DXVK's
+  asynchronous fork and Steam's own Proton options let a frame go on without a
+  pipeline that is still compiling, and leave out what it would have drawn.
+  (REPORTED, public documentation of those projects)
+- **The game's pipelines are uniform.** All 628 recorded by 1 December 2026
+  chain only a `VkPipelineRenderingCreateInfo` and set no flags, no
+  specialization constants, and no structures inside the fixed states.
+  (CONFIRMED from the local pipeline record)
+
+## Decision
+
+1. **The bridge creates graphics pipelines on workers.** The host's
+   `vkCreateGraphicsPipelines` copies each description whole, with everything
+   it points to, and hands it to one of four workers, which create it through
+   the Vulkan loader without a pipeline cache. The game waits up to 20 ms:
+   long enough for any pipeline Metal's cache holds (about a millisecond),
+   which the game then gets as before.
+2. **Past the wait, the game gets a stand-in.** The stand-in is a handle of the
+   host's own. Binding it binds its pipeline once a worker has made it. While
+   that pipeline compiles, nothing is bound and the command buffer's draws
+   (`vkCmdDraw`, `vkCmdDrawIndexed`, and their indirect forms) are left out
+   until its next bind. Destroying a stand-in destroys its pipeline, now or
+   when the worker is done.
+3. **Only what can be copied whole is deferred.** A description with flags,
+   a base pipeline, or a chained structure other than the rendering formats is
+   created as before. So is every compute pipeline: compute work feeds later
+   passes, and leaving it out would draw wrong, not late.
+4. **On by default, with a way off.** `CS2METAL_ASYNC_PIPELINES=0` turns it
+   off; the app's settings say what it does and offer the same. The Rosetta
+   host, whose guest records commands on its own side of the bridge, keeps the
+   old way.
+5. **The log says what was left out**: the pipelines left to the workers, how
+   long each took, and the draws left out meanwhile.
+6. **No stand-in reaches the driver.** Besides binds and destroys, the debug
+   names and tags a game may give a pipeline are translated, or dropped while
+   it compiles.
+
+## Consequences
+
+- **Measured** on 1 December 2026, offline on de_inferno with both caches
+  emptied, the worst case: the game's longest frames were 104 and 112 ms,
+  where the same boot without it had a frame of 1.3 s and presents up to 19 s
+  apart ([measurement](SHADER_CACHE_MEASUREMENT_2026-11-30.md) for the latter).
+  250 pipelines were left to the workers, which took about 73 s to make them.
+  Presents 1 to 5 s apart remained in the first seconds of the match, while
+  the game's own frames stayed short: what held them was not a pipeline
+  creation, and is not known. Two workers at the utility class instead of
+  four held presents as long and took 101 s.
+- A first match no longer stops for pipelines Metal must compile. What they
+  draw appears a few frames late, the first time only: a weapon, a wall, or a
+  player model may be missing for a moment, and a smoke grenade's cloud too.
+- That is a change to what is drawn, which rule 3 of the policy forbids where
+  it could give an advantage. Here it can do either, and only the first time a
+  pipeline is ever used on this Mac; the owner accepts it for online play at
+  their own risk, as online play is. The shader cache's record and replay keep
+  it rare: with them, a warm session created 291 pipelines without one.
+- Pipelines a worker makes are not added to the game's own pipeline cache.
+  Metal's cache, which the shader cache's replay fills, holds them instead.
+- Four more threads in the host, idle unless a pipeline compiles.

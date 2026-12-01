@@ -279,6 +279,14 @@ struct LaunchTests {
         #expect(off.environment["CS2METAL_NO_OVERLAY"] == "1")
     }
 
+    @Test func pipelinesAreCompiledWithoutHoldingTheFrameUnlessTurnedOff() {
+        let on = GameLauncher.plan(bundle: bundle, layout: layout, steam: steam, options: LaunchOptions(), base: [:])
+        #expect(on.environment["CS2METAL_ASYNC_PIPELINES"] == "1")
+        let off = GameLauncher.plan(bundle: bundle, layout: layout, steam: steam,
+                                    options: LaunchOptions(asyncPipelines: false), base: [:])
+        #expect(off.environment["CS2METAL_ASYNC_PIPELINES"] == "0")
+    }
+
     @Test func anOfflineStartPassesInsecure() {
         let offline = GameLauncher.plan(bundle: bundle, layout: layout, steam: steam,
                                         options: LaunchOptions(online: false), base: [:])

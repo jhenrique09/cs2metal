@@ -205,7 +205,25 @@ pub(crate) fn created(count: u32, took: std::time::Duration) {
         Err(_) => return,
     };
     for line in lines {
-        eprintln!("{line}");
+        if line.starts_with("cs2metal: pipelines so far") && crate::async_pipelines::enabled() {
+            let (deferred, skipped) = crate::async_pipelines::counts();
+            eprintln!(
+                "{line}; {deferred} left to compile in the background, {skipped} draws left out meanwhile"
+            );
+        } else {
+            eprintln!("{line}");
+        }
+    }
+}
+
+/// A pipeline a worker made after the game stopped waiting for it.
+pub(crate) fn compiled_late(took: std::time::Duration) {
+    static NAMED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if NAMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20 {
+        eprintln!(
+            "cs2metal: pipelines: one made in the background in {} ms; its draws were left out meanwhile",
+            took.as_millis()
+        );
     }
 }
 

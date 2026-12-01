@@ -127,6 +127,8 @@
 "settings.shaders" = "Record shaders for every map";
 "settings.shaders.detail" = "Starts the game offline, with bots, once on each map, about %ld minutes, so that the first match on each does not stop to compile shaders. The game's window opens and moves by itself; leave it until it closes.";
 "settings.shaders.button" = "Record";
+"settings.asyncPipelines" = "Never stop for a new shader";
+"settings.asyncPipelines.detail" = "A shader seen for the first time is compiled in the background instead of freezing the game: what it draws appears a moment late, the first time only. Turned off, the game waits for each new shader, as on other Macs.";
 "tour.title" = "Recording shaders for every map";
 "tour.loading" = "Loading %@ (%ld of %ld)…";
 "tour.visiting" = "On %@ (%ld of %ld)";

@@ -56,6 +56,8 @@
 #   CS2METAL_THREAD_TRACE=1          every ten seconds, the busiest threads by name
 #   CS2METAL_NO_PIPELINE_RECORD=1    neither record the game's pipelines nor prepare
 #                                    Metal's shader cache from them (docs/SHADER_CACHE_DECISION.md)
+#   CS2METAL_ASYNC_PIPELINES=0       wait for each new pipeline Metal compiles, rather than
+#                                    leave its draws out until it is ready (docs/ASYNC_PIPELINES_DECISION.md)
 #   CS2METAL_*                       diagnostics, passed through (e.g. CS2METAL_SDL_TRACE=1)
 #   VK_DRIVER_FILES=<manifest>       another Vulkan driver than the installed MoltenVK
 set -euo pipefail

@@ -135,6 +135,38 @@ fn wrapper(name: &[u8]) -> Option<u64> {
         b"vkCreateSwapchainKHR" => create_swapchain as *const (),
         b"vkCreateGraphicsPipelines" => create_graphics_pipelines as *const (),
         b"vkCreateComputePipelines" => create_compute_pipelines as *const (),
+        b"vkDestroyPipeline" if crate::async_pipelines::enabled() => destroy_pipeline as *const (),
+        b"vkCmdBindPipeline" if crate::async_pipelines::enabled() => bind_pipeline as *const (),
+        b"vkSetDebugUtilsObjectNameEXT" if crate::async_pipelines::enabled() => {
+            set_debug_utils_object_name as *const ()
+        }
+        b"vkSetDebugUtilsObjectTagEXT" if crate::async_pipelines::enabled() => {
+            set_debug_utils_object_tag as *const ()
+        }
+        b"vkDebugMarkerSetObjectNameEXT" if crate::async_pipelines::enabled() => {
+            debug_marker_set_object_name as *const ()
+        }
+        b"vkDebugMarkerSetObjectTagEXT" if crate::async_pipelines::enabled() => {
+            debug_marker_set_object_tag as *const ()
+        }
+        b"vkCmdDraw" if crate::async_pipelines::enabled() => draw as *const (),
+        b"vkCmdDrawIndexed" if crate::async_pipelines::enabled() => draw_indexed as *const (),
+        b"vkCmdDrawIndirect" if crate::async_pipelines::enabled() => draw_indirect as *const (),
+        b"vkCmdDrawIndexedIndirect" if crate::async_pipelines::enabled() => {
+            draw_indexed_indirect as *const ()
+        }
+        b"vkCmdDrawIndirectCount" | b"vkCmdDrawIndirectCountKHR" | b"vkCmdDrawIndirectCountAMD"
+            if crate::async_pipelines::enabled() =>
+        {
+            draw_indirect_count as *const ()
+        }
+        b"vkCmdDrawIndexedIndirectCount"
+        | b"vkCmdDrawIndexedIndirectCountKHR"
+        | b"vkCmdDrawIndexedIndirectCountAMD"
+            if crate::async_pipelines::enabled() =>
+        {
+            draw_indexed_indirect_count as *const ()
+        }
         b"vkGetSwapchainImagesKHR" => get_swapchain_images as *const (),
         b"vkDestroySwapchainKHR" => destroy_swapchain as *const (),
         b"vkCmdBlitImage" => blit_image as *const (),
@@ -172,6 +204,17 @@ fn guest_function(name: &CStr, host: u64) -> u64 {
         b"vkEndCommandBuffer" => Some(&END_COMMAND_BUFFER),
         b"vkResetCommandBuffer" => Some(&RESET_COMMAND_BUFFER),
         b"vkFreeCommandBuffers" => Some(&FREE_COMMAND_BUFFERS),
+        b"vkCmdBindPipeline" => Some(&BIND_PIPELINE),
+        b"vkCmdDraw" => Some(&DRAW),
+        b"vkCmdDrawIndexed" => Some(&DRAW_INDEXED),
+        b"vkCmdDrawIndirect" => Some(&DRAW_INDIRECT),
+        b"vkCmdDrawIndexedIndirect" => Some(&DRAW_INDEXED_INDIRECT),
+        b"vkCmdDrawIndirectCount" | b"vkCmdDrawIndirectCountKHR" | b"vkCmdDrawIndirectCountAMD" => {
+            Some(&DRAW_INDIRECT_COUNT)
+        }
+        b"vkCmdDrawIndexedIndirectCount"
+        | b"vkCmdDrawIndexedIndirectCountKHR"
+        | b"vkCmdDrawIndexedIndirectCountAMD" => Some(&DRAW_INDEXED_INDIRECT_COUNT),
         _ => None,
     };
     if let Some(real) = real {
@@ -1110,7 +1153,8 @@ extern "C" fn create_swapchain(device: u64, info: u64, _allocator: u64, out: u64
 /// `vkCreateGraphicsPipelines` and `vkCreateComputePipelines`, timed: a slow
 /// creation is MoltenVK having Metal compile while a frame waits, which the
 /// shader cache is there to spare (docs/SHADER_CACHE_DECISION.md). The log
-/// says how often and how long.
+/// says how often and how long. Graphics pipelines Metal must compile are
+/// made on a worker instead, when that is on ([`crate::async_pipelines`]).
 fn create_pipelines(
     name: &CStr,
     device: u64,
@@ -1123,14 +1167,52 @@ fn create_pipelines(
     if f == 0 {
         return VK_ERROR_INITIALIZATION_FAILED;
     }
-    // SAFETY: the loader's function of that name; both share one signature.
-    // The guest's allocation callbacks are guest code, and stay behind, as for
-    // the other adjusted calls; vkDestroyPipeline leaves them behind too.
-    let f: extern "C" fn(u64, u64, u32, u64, u64, u64) -> i32 =
-        unsafe { std::mem::transmute(f as usize) };
     let started = std::time::Instant::now();
-    let result = f(device, cache, count, infos, 0, pipelines);
+    let graphics = name.to_bytes() == b"vkCreateGraphicsPipelines";
+    let result = if graphics && crate::async_pipelines::enabled() && pipelines != 0 {
+        create_deferred(device, f, cache, count, infos, pipelines)
+    } else {
+        // SAFETY: the loader's function of that name; both share one signature.
+        // The guest's allocation callbacks are guest code, and stay behind, as
+        // for the other adjusted calls; vkDestroyPipeline leaves them behind too.
+        let f: extern "C" fn(u64, u64, u32, u64, u64, u64) -> i32 =
+            unsafe { std::mem::transmute(f as usize) };
+        f(device, cache, count, infos, 0, pipelines)
+    };
     crate::pipelines::created(count, started.elapsed());
+    result
+}
+
+/// Graphics pipelines one at a time through the workers: each the pipeline,
+/// or a stand-in while it compiles; one whose description cannot be copied is
+/// created as before. The first failure is the call's result.
+fn create_deferred(device: u64, f: u64, cache: u64, count: u32, infos: u64, pipelines: u64) -> i32 {
+    let destroy = device_function(device, c"vkDestroyPipeline");
+    // SAFETY: the loader's vkCreateGraphicsPipelines.
+    let direct: extern "C" fn(u64, u64, u32, u64, u64, u64) -> i32 =
+        unsafe { std::mem::transmute(f as usize) };
+    let mut result = VK_SUCCESS;
+    for i in 0..u64::from(count) {
+        // VkGraphicsPipelineCreateInfo is 144 bytes; the handles 8.
+        let info = infos + i * 144;
+        let out = pipelines + i * 8;
+        // SAFETY: the guest hands `count` valid descriptions.
+        let made = unsafe { crate::async_pipelines::copy(info) }
+            .and_then(|owned| crate::async_pipelines::create(device, f, destroy, owned));
+        let (status, handle) = match made {
+            Some(made) => made,
+            None => {
+                let mut handle = 0u64;
+                let status = direct(device, cache, 1, info, 0, &mut handle as *mut u64 as u64);
+                (status, handle)
+            }
+        };
+        // SAFETY: the guest's array of `count` handles.
+        unsafe { std::ptr::write_unaligned(out as *mut u64, handle) };
+        if status != VK_SUCCESS && result == VK_SUCCESS {
+            result = status;
+        }
+    }
     result
 }
 
@@ -1169,6 +1251,107 @@ extern "C" fn create_compute_pipelines(
         pipelines,
     )
 }
+
+/// `vkDestroyPipeline`: a stand-in's pipeline is destroyed when it is made.
+extern "C" fn destroy_pipeline(device: u64, pipeline: u64, _allocator: u64) {
+    let f = device_function(device, c"vkDestroyPipeline");
+    if f == 0 || crate::async_pipelines::destroy(device, f, pipeline) {
+        return;
+    }
+    // SAFETY: the loader's vkDestroyPipeline; pipelines are made without the
+    // guest's allocation callbacks, so destroyed without them.
+    let f: extern "C" fn(u64, u64, u64) = unsafe { std::mem::transmute(f as usize) };
+    f(device, pipeline, 0);
+}
+
+static BIND_PIPELINE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DRAW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DRAW_INDEXED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DRAW_INDIRECT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DRAW_INDEXED_INDIRECT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DRAW_INDIRECT_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DRAW_INDEXED_INDIRECT_COUNT: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// `vkCmdBindPipeline`: a stand-in binds its pipeline once made; while it
+/// compiles nothing is bound, and the command buffer's draws are left out
+/// until its next bind.
+extern "C" fn bind_pipeline(command_buffer: u64, bind_point: u32, pipeline: u64) {
+    let real = BIND_PIPELINE.load(std::sync::atomic::Ordering::Acquire);
+    match crate::async_pipelines::resolve(pipeline) {
+        Some(pipeline) if real != 0 => {
+            crate::async_pipelines::note_bind(command_buffer, bind_point, false);
+            // SAFETY: the loader's vkCmdBindPipeline.
+            let f: extern "C" fn(u64, u32, u64) = unsafe { std::mem::transmute(real as usize) };
+            f(command_buffer, bind_point, pipeline);
+        }
+        Some(_) => {}
+        None => crate::async_pipelines::note_bind(command_buffer, bind_point, true),
+    }
+}
+
+/// A debug name or tag of an object: a stand-in is never handed to the driver,
+/// which would take it for a pipeline of its own. The four structures these
+/// calls take keep the object's type at 16 and its handle at 24, in at most
+/// 56 bytes.
+fn name_object(name: &CStr, device: u64, info: u64, size: usize) -> i32 {
+    let f = device_function(device, name);
+    if f == 0 || info == 0 {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    let mut copy = [0u64; 7];
+    // SAFETY: the guest hands a structure of `size` bytes, at most 56.
+    unsafe { std::ptr::copy_nonoverlapping(info as *const u8, copy.as_mut_ptr() as *mut u8, size) };
+    // The type is the low half of the third word; the handle the fourth word.
+    let (kind, handle) = (copy[2] as u32, copy[3]);
+    let Some(handle) = crate::async_pipelines::named_object(kind, handle) else {
+        // A pipeline still compiling: its name is dropped.
+        return VK_SUCCESS;
+    };
+    copy[3] = handle;
+    // SAFETY: the loader's function of that name, with the copy.
+    let f: extern "C" fn(u64, u64) -> i32 = unsafe { std::mem::transmute(f as usize) };
+    f(device, copy.as_ptr() as u64)
+}
+
+extern "C" fn set_debug_utils_object_name(device: u64, info: u64) -> i32 {
+    name_object(c"vkSetDebugUtilsObjectNameEXT", device, info, 40)
+}
+
+extern "C" fn set_debug_utils_object_tag(device: u64, info: u64) -> i32 {
+    name_object(c"vkSetDebugUtilsObjectTagEXT", device, info, 56)
+}
+
+extern "C" fn debug_marker_set_object_name(device: u64, info: u64) -> i32 {
+    name_object(c"vkDebugMarkerSetObjectNameEXT", device, info, 40)
+}
+
+extern "C" fn debug_marker_set_object_tag(device: u64, info: u64) -> i32 {
+    name_object(c"vkDebugMarkerSetObjectTagEXT", device, info, 56)
+}
+
+/// The draws: left out on a command buffer whose pipeline is still compiling.
+macro_rules! draw_wrapper {
+    ($name:ident, $real:ident, ($($arg:ident: $ty:ty),*)) => {
+        extern "C" fn $name(command_buffer: u64, $($arg: $ty),*) {
+            if crate::async_pipelines::skips(command_buffer) {
+                return;
+            }
+            let real = $real.load(std::sync::atomic::Ordering::Acquire);
+            if real != 0 {
+                // SAFETY: the loader's function of that name and signature.
+                let f: extern "C" fn(u64, $($ty),*) = unsafe { std::mem::transmute(real as usize) };
+                f(command_buffer, $($arg),*);
+            }
+        }
+    };
+}
+draw_wrapper!(draw, DRAW, (vertices: u32, instances: u32, first_vertex: u32, first_instance: u32));
+draw_wrapper!(draw_indexed, DRAW_INDEXED, (indices: u32, instances: u32, first_index: u32, offset: i32, first_instance: u32));
+draw_wrapper!(draw_indirect, DRAW_INDIRECT, (buffer: u64, offset: u64, count: u32, stride: u32));
+draw_wrapper!(draw_indexed_indirect, DRAW_INDEXED_INDIRECT, (buffer: u64, offset: u64, count: u32, stride: u32));
+draw_wrapper!(draw_indirect_count, DRAW_INDIRECT_COUNT, (buffer: u64, offset: u64, count_buffer: u64, count_offset: u64, max: u32, stride: u32));
+draw_wrapper!(draw_indexed_indirect_count, DRAW_INDEXED_INDIRECT_COUNT, (buffer: u64, offset: u64, count_buffer: u64, count_offset: u64, max: u32, stride: u32));
 
 /// `vkGetSwapchainImagesKHR`: the images are kept with their swapchain.
 extern "C" fn get_swapchain_images(
