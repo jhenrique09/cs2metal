@@ -528,6 +528,41 @@ fn wait_queued(event: u64, timeout: i32) -> bool {
     }
 }
 
+/// For the input trace: the keyboard and mouse events SDL holds after a pump of
+/// the main thread, looked at without being taken.
+fn peek_input_queue() {
+    /// `SDL_PEEKEVENT`, and the range from `SDL_EVENT_KEY_DOWN` to the mouse events.
+    const PEEK: u32 = 1;
+    const FIRST: u32 = 0x300;
+    const LAST: u32 = 0x4ff;
+    const MAX: usize = 256;
+    static PEEP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static TICKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let (peep, ticks) = (
+        cached(&PEEP, "SDL_PeepEvents"),
+        cached(&TICKS, "SDL_GetTicksNS"),
+    );
+    if peep == 0 || ticks == 0 {
+        return;
+    }
+    // SAFETY: the host library's SDL_GetTicksNS and SDL_PeepEvents, the latter
+    // into a buffer of MAX events of 128 bytes.
+    let (now, buffer, got) = unsafe {
+        let ticks = std::mem::transmute::<usize, extern "C" fn() -> u64>(ticks);
+        let peep =
+            std::mem::transmute::<usize, extern "C" fn(*mut u8, i32, u32, u32, u32) -> i32>(peep);
+        let now = ticks();
+        let mut buffer = vec![0u8; 128 * MAX];
+        let got = peep(buffer.as_mut_ptr(), MAX as i32, PEEK, FIRST, LAST);
+        (now, buffer, got)
+    };
+    if got > 0 {
+        crate::input_trace::note_queued(now, &buffer, usize::try_from(got).unwrap_or(0));
+    } else {
+        crate::input_trace::note_queued(now, &[], 0);
+    }
+}
+
 /// `SDL_PumpEvents()`.
 extern "C" fn pump_events() {
     if !on_main_thread() {
@@ -545,6 +580,7 @@ extern "C" fn pump_events() {
         unsafe { std::mem::transmute::<usize, extern "C" fn()>(f)() };
         if crate::input_trace::enabled() {
             crate::input_trace::note_call(start.elapsed(), 0);
+            peek_input_queue();
         }
     }
 }
@@ -570,6 +606,7 @@ extern "C" fn peep_events_traced(
         unsafe { std::mem::transmute::<usize, extern "C" fn(u64, i32, u32, u32, u32) -> i32>(f) };
     let got = f(events, count, action, first, last);
     if action == GET && events != 0 {
+        crate::input_trace::note_taken(u64::try_from(got.max(0)).unwrap_or(0));
         for i in 0..u64::try_from(got.max(0)).unwrap_or(0) {
             crate::input_trace::note_delivered("SDL_PeepEvents", events + 128 * i);
         }
@@ -596,6 +633,7 @@ extern "C" fn poll_event(event: u64) -> bool {
     let got = unsafe { std::mem::transmute::<usize, extern "C" fn(u64) -> bool>(f)(event) };
     if crate::input_trace::enabled() {
         crate::input_trace::note_call(start.elapsed(), if got { event } else { 0 });
+        peek_input_queue();
     }
     got
 }

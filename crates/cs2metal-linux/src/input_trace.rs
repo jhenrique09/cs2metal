@@ -106,6 +106,13 @@ pub(crate) fn note_delivered(source: &str, event: u64) {
     }
 }
 
+/// Events the game took with `SDL_PeepEvents`, counted in the cost line.
+pub(crate) fn note_taken(count: u64) {
+    if let Ok(mut c) = COST.lock() {
+        c.events += count;
+    }
+}
+
 /// Records one SDL event call of the main thread: how long it took, and the
 /// event it filled, if any (`event` is its address, 0 for none).
 pub(crate) fn note_call(took: Duration, event: u64) {
@@ -114,6 +121,112 @@ pub(crate) fn note_call(took: Duration, event: u64) {
         .lock()
         .ok()
         .and_then(|mut c| c.add(uptime_ns(), took, event != 0));
+    if let Some(line) = line {
+        eprintln!("{line}");
+    }
+}
+
+/// How long ago, in SDL's time, the events SDL holds after a pump were made,
+/// by kind: SDL stamps each event with the time of the operating system's own
+/// event, so its age when the pump is done is the delay from the event to the
+/// game. Each event is counted once, by its stamp.
+#[derive(Debug, Default)]
+pub(crate) struct Ages {
+    since_ns: u64,
+    newest_seen: u64,
+    keys: Vec<u64>,
+    motion: Vec<u64>,
+    buttons: Vec<u64>,
+}
+
+/// `SDL_EVENT_KEY_DOWN` to `SDL_EVENT_KEY_UP`, `SDL_EVENT_MOUSE_MOTION`, and the
+/// mouse button events.
+fn age_kind(kind: u32) -> Option<usize> {
+    match kind {
+        0x300 | 0x301 => Some(0),
+        0x400 => Some(1),
+        0x401 | 0x402 => Some(2),
+        _ => None,
+    }
+}
+
+impl Ages {
+    /// Adds the queued events, given as (type, stamp), seen at `now` (SDL's
+    /// ticks); returns the period's line once [`PERIOD`] has passed.
+    pub(crate) fn add(&mut self, now: u64, events: &[(u32, u64)]) -> Option<String> {
+        if self.since_ns == 0 {
+            self.since_ns = now;
+        }
+        let mut newest = self.newest_seen;
+        for &(kind, stamp) in events {
+            if stamp <= self.newest_seen || stamp > now {
+                continue;
+            }
+            newest = newest.max(stamp);
+            let age = now - stamp;
+            match age_kind(kind) {
+                Some(0) => self.keys.push(age),
+                Some(1) => self.motion.push(age),
+                Some(2) => self.buttons.push(age),
+                _ => {}
+            }
+        }
+        self.newest_seen = newest;
+        if now.saturating_sub(self.since_ns) < PERIOD.as_nanos() as u64 {
+            return None;
+        }
+        let line = format!(
+            "cs2metal: input: event age at the pump: keys {}, mouse motion {}, mouse buttons {}",
+            summary(&mut self.keys),
+            summary(&mut self.motion),
+            summary(&mut self.buttons)
+        );
+        *self = Ages {
+            since_ns: now,
+            newest_seen: self.newest_seen,
+            ..Ages::default()
+        };
+        Some(line)
+    }
+}
+
+/// Count, median, 90th percentile and longest of ages in nanoseconds, in ms.
+fn summary(ages: &mut [u64]) -> String {
+    if ages.is_empty() {
+        return "none".to_owned();
+    }
+    ages.sort_unstable();
+    let ms = |ns: u64| ns as f64 / 1e6;
+    format!(
+        "{} (median {:.2} ms, p90 {:.2} ms, longest {:.2} ms)",
+        ages.len(),
+        ms(ages[ages.len() / 2]),
+        ms(ages[ages.len() * 9 / 10]),
+        ms(ages[ages.len() - 1])
+    )
+}
+
+static AGES: Mutex<Ages> = Mutex::new(Ages {
+    since_ns: 0,
+    newest_seen: 0,
+    keys: Vec::new(),
+    motion: Vec::new(),
+    buttons: Vec::new(),
+});
+
+/// Records the events SDL holds after a pump of the main thread, read from
+/// `buffer` (`count` SDL_Events of 128 bytes), at SDL's time `now`.
+pub(crate) fn note_queued(now: u64, buffer: &[u8], count: usize) {
+    let events: Vec<(u32, u64)> = buffer
+        .chunks_exact(128)
+        .take(count)
+        .filter_map(|e| {
+            let kind = u32::from_ne_bytes(e.get(0..4)?.try_into().ok()?);
+            let stamp = u64::from_ne_bytes(e.get(8..16)?.try_into().ok()?);
+            Some((kind, stamp))
+        })
+        .collect();
+    let line = AGES.lock().ok().and_then(|mut a| a.add(now, &events));
     if let Some(line) = line {
         eprintln!("{line}");
     }
@@ -144,6 +257,33 @@ mod tests {
         event[24..28].copy_from_slice(&4u32.to_ne_bytes());
         assert!(!is_f13_press(&event));
         assert!(!is_f13_press(&event[..10]));
+    }
+
+    #[test]
+    fn each_event_is_aged_once_and_reported_by_kind() {
+        let mut ages = Ages::default();
+        let ms = 1_000_000;
+        // A key 4 ms old and a motion 9 ms old, seen at 100 ms.
+        assert!(
+            ages.add(100 * ms, &[(0x300, 96 * ms), (0x400, 91 * ms)])
+                .is_none()
+        );
+        // Seen again at the next pump, with one new motion: the old two are not counted again.
+        assert!(
+            ages.add(
+                104 * ms,
+                &[(0x300, 96 * ms), (0x400, 91 * ms), (0x400, 103 * ms)]
+            )
+            .is_none()
+        );
+        let line = ages
+            .add(5_100 * ms, &[(0x401, 5_098 * ms)])
+            .expect("a period has passed");
+        assert!(line.contains("keys 1 (median 4.00 ms"), "{line}");
+        assert!(line.contains("mouse motion 2 (median 9.00 ms"), "{line}");
+        assert!(line.contains("mouse buttons 1 (median 2.00 ms"), "{line}");
+        // A stamp from the future, or none at all, is not an age.
+        assert!(ages.add(5_200 * ms, &[(0x300, 9_999 * ms)]).is_none());
     }
 
     #[test]
