@@ -53,6 +53,12 @@ newer MoltenVK than the SDK's" of [future work](FUTURE_WORK.md).
    and `vulkaninfo`.
 5. The pin moves only to a commit, or a release, that a boot of each host has
    shown to draw the textures' colour.
+6. Since 1 December 2026 the build applies the patches in `tools/moltenvk/`,
+   each with the measurement that called for it, and records the patch level
+   beside the commit so that a build without them is made again. The first
+   makes the position of every vertex shader invariant: without it the trees
+   of `de_mirage` lost pixels in moving blocks
+   ([measurement](FOLIAGE_DEPTH_MEASUREMENT_2026-12-01.md)).
 
 ## Consequences
 

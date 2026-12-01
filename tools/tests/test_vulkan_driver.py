@@ -17,10 +17,20 @@ BUILD = TOOLS / "moltenvk-build.sh"
 COMMON = TOOLS / "common.sh"
 
 
+PATCHES = TOOLS / "moltenvk"
+
+
 def pinned_commit() -> str:
     found = re.search(r"^MOLTENVK_REV=([0-9a-f]{40})$", BUILD.read_text(), re.MULTILINE)
     assert found, "tools/moltenvk-build.sh pins a full commit"
     return found.group(1)
+
+
+def pinned_stamp() -> str:
+    """What a build of the pinned commit with this checkout's patches records."""
+    found = re.search(r"^PATCH_LEVEL=([0-9]+)$", BUILD.read_text(), re.MULTILINE)
+    assert found, "tools/moltenvk-build.sh names its patch level"
+    return f"{pinned_commit()}+{found.group(1)}"
 
 
 def built(root: Path, commit: str) -> Path:
@@ -35,15 +45,15 @@ def built(root: Path, commit: str) -> Path:
 class BuildTests(unittest.TestCase):
     def test_a_commit_already_built_is_not_built_again(self) -> None:
         with tempfile.TemporaryDirectory() as root:
-            directory = built(Path(root), pinned_commit())
+            directory = built(Path(root), pinned_stamp())
             done = subprocess.run([str(BUILD), str(directory)], capture_output=True, text=True, check=False)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertIn("already built", done.stdout)
             self.assertEqual(sorted(p.name for p in directory.iterdir()), ["lib"])
 
-    def test_another_commit_s_build_is_not_taken_for_the_pinned_one(self) -> None:
+    def assert_built_again(self, stamp: str) -> None:
         with tempfile.TemporaryDirectory() as root:
-            directory = built(Path(root), "0" * 40)
+            directory = built(Path(root), stamp)
             # Without CMake and Ninja the build stops before it fetches anything.
             done = subprocess.run(
                 [str(BUILD), str(directory)],
@@ -55,6 +65,24 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(done.returncode, 1)
             self.assertIn("not found", done.stderr)
             self.assertNotIn("already built", done.stdout)
+
+    def test_another_commit_s_build_is_not_taken_for_the_pinned_one(self) -> None:
+        self.assert_built_again("0" * 40)
+
+    def test_the_pinned_commit_built_without_the_patches_is_built_again(self) -> None:
+        # A driver built before the patches existed records the bare commit.
+        self.assert_built_again(pinned_commit())
+
+    def test_vertex_positions_are_made_invariant(self) -> None:
+        # Without it a depth pre-pass and the colour pass after it disagree on
+        # depth, and palm trunks lose pixels in blocks
+        # (docs/FOLIAGE_DEPTH_MEASUREMENT_2026-12-01.md).
+        patch = (PATCHES / "invariant-position.patch").read_text()
+        self.assertIn("+++ b/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVToMSLConverter.cpp", patch)
+        self.assertIn("DecorationInvariant", patch)
+        # Caches converted without it carry another pipeline cache UUID.
+        self.assertIn("+++ b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm", patch)
+        self.assertIn("mtlFeatures |= 1 << 1;", patch)
 
 
 class DriverTests(unittest.TestCase):
@@ -72,7 +100,7 @@ class DriverTests(unittest.TestCase):
 
     def test_the_installed_driver_has_a_manifest_that_names_it_beside_itself(self) -> None:
         with tempfile.TemporaryDirectory() as root:
-            built(Path(root), pinned_commit())
+            built(Path(root), pinned_stamp())
             done = self.run_helpers(Path(root), "install_driver")
             self.assertEqual(done.returncode, 0, done.stderr)
             installed = Path(root) / "home" / "bin" / "vulkan"
@@ -80,7 +108,7 @@ class DriverTests(unittest.TestCase):
                 sorted(p.name for p in installed.iterdir()),
                 ["MOLTENVK_REV", "MoltenVK_icd.json", "libMoltenVK.dylib"],
             )
-            self.assertEqual((installed / "MOLTENVK_REV").read_text().strip(), pinned_commit())
+            self.assertEqual((installed / "MOLTENVK_REV").read_text().strip(), pinned_stamp())
             icd = json.loads((installed / "MoltenVK_icd.json").read_text())["ICD"]
             # A relative path with a slash: the loader takes it from the manifest's directory.
             self.assertEqual(icd["library_path"], "./libMoltenVK.dylib")
@@ -94,7 +122,7 @@ class DriverTests(unittest.TestCase):
 
     def test_the_host_is_pointed_at_the_installed_driver(self) -> None:
         with tempfile.TemporaryDirectory() as root:
-            built(Path(root), pinned_commit())
+            built(Path(root), pinned_stamp())
             done = self.run_helpers(Path(root), 'install_driver; use_installed_driver; echo "$VK_DRIVER_FILES"')
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual(done.stdout.strip(), str(Path(root) / "home" / "bin" / "vulkan" / "MoltenVK_icd.json"))

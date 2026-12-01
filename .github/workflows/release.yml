@@ -132,7 +132,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/cs2-metal/src/moltenvk-pinned/lib
-          key: moltenvk-${{ runner.os }}-${{ hashFiles('tools/moltenvk-build.sh') }}
+          key: moltenvk-${{ runner.os }}-${{ hashFiles('tools/moltenvk-build.sh', 'tools/moltenvk/*.patch') }}
 
       - name: Build MoltenVK (the Vulkan driver, at a pinned commit)
         run: tools/moltenvk-build.sh

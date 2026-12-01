@@ -1,0 +1,55 @@
+Marks the position of every vertex shader invariant and compiles it with
+Metal's preserveInvariance, so that a depth pre-pass and the colour pass that
+tests for equal depth after it compute the same depth for the same geometry.
+Without it, palm trunks and leaves in de_mirage lose pixels in tile-shaped
+blocks (docs/FOLIAGE_DEPTH_MEASUREMENT_2026-12-01.md). A bit of the pipeline
+cache UUID changes with it, so that caches converted without it are not reused.
+
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
+index 359f8a2..95a8936 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKDevice.mm
+@@ -3313,6 +3313,7 @@ static uint32_t mvkGetEntryProperty(io_registry_entry_t entry, CFStringRef prope
+ 	// might affect the contents of the pipeline cache (mostly MSL content).
+ 	uint32_t mtlFeatures = 0;
+ 	mtlFeatures |= _isUsingMetalArgumentBuffers << 0;
++	mtlFeatures |= 1 << 1;		// Vertex positions are invariant: caches made without it are not reused.
+ 	*(uint32_t*)&_properties.pipelineCacheUUID[uuidComponentOffset] = NSSwapHostIntToBig(mtlFeatures);
+ 	uuidComponentOffset += sizeof(mtlFeatures);
+ }
+diff --git a/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVToMSLConverter.cpp b/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVToMSLConverter.cpp
+index 7a6272c..31d710c 100644
+--- a/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVToMSLConverter.cpp
++++ b/MoltenVKShaderConverter/MoltenVKShaderConverter/SPIRVToMSLConverter.cpp
+@@ -346,6 +346,31 @@ MVK_PUBLIC_SYMBOL bool SPIRVToMSLConverter::convert(SPIRVToMSLConversionConfigur
+ 				}
+ 			}
+ 		}
++
++		// Mark the position of every vertex shader invariant, which also turns on the
++		// compiler's preserveInvariance. Without it, fast math lets two pipelines that
++		// draw the same geometry compute different depths for it: when one pass lays
++		// down depth and a later one tests for equal depth, the later one loses pixels.
++		if (shaderConfig.options.entryPointStage == ExecutionModelVertex &&
++			!shaderConfig.options.mslOptions.vertex_for_tessellation &&
++			!shaderConfig.options.mslOptions.capture_output_to_buffer &&
++			shaderConfig.options.mslOptions.supports_msl_version(2, 1)) {
++			auto builtins = pMSLCompiler->get_shader_resources().builtin_outputs;
++			for (auto& bi : builtins) {
++				if (bi.builtin != BuiltInPosition) { continue; }
++				auto& baseType = pMSLCompiler->get_type(bi.resource.base_type_id);
++				if (baseType.basetype == SPIRType::Struct) {
++					for (uint32_t i = 0; i < baseType.member_types.size(); i++) {
++						if (pMSLCompiler->has_member_decoration(baseType.self, i, DecorationBuiltIn) &&
++							pMSLCompiler->get_member_decoration(baseType.self, i, DecorationBuiltIn) == BuiltInPosition) {
++							pMSLCompiler->set_member_decoration(baseType.self, i, DecorationInvariant);
++						}
++					}
++				} else {
++					pMSLCompiler->set_decoration(bi.resource.id, DecorationInvariant);
++				}
++			}
++		}
+ 		conversionResult.msl = pMSLCompiler->compile();
+ 
+         if (shouldLogMSL) { logSource(conversionResult.resultLog, conversionResult.msl, "MSL", "Converted"); }

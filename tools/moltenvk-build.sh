@@ -11,22 +11,29 @@
 # dependencies are fetched by that build, at the revisions MoltenVK names,
 # into <dir>/cpm.
 #
-# The result is <dir>/lib/libMoltenVK.dylib, with the commit it was built from
-# and MoltenVK's licence beside it (MOLTENVK_REV, LICENSE). Run again with that
-# commit already built, it does nothing; delete <dir> to fetch and build again.
+# The patches in tools/moltenvk/ are applied on top. The result is
+# <dir>/lib/libMoltenVK.dylib, with the commit and patch level it was built
+# from and MoltenVK's licence beside it (MOLTENVK_REV, LICENSE). Run again with
+# that build already made, it does nothing; delete <dir> to fetch and build
+# again.
 set -euo pipefail
 
 MOLTENVK_REV=5189f8de86ec365860f63bf1da736815cfaea5cd
 # The oldest macOS the driver runs on: MoltenVK's own, in its Xcode project.
 DEPLOYMENT_TARGET=12.0
+# Bumped when tools/moltenvk/*.patch changes, so that a build from the same
+# commit with other patches is made again.
+PATCH_LEVEL=1
 
 dir="${1:-$HOME/cs2-metal/src/moltenvk-pinned}"
 mkdir -p "$dir"
 dir="$(cd "$dir" && pwd)"
 lib="$dir/lib/libMoltenVK.dylib"
+here="$(cd "$(dirname "$0")" && pwd)"
+stamp="$MOLTENVK_REV+$PATCH_LEVEL"
 
-if [ -f "$lib" ] && [ "$(cat "$dir/lib/MOLTENVK_REV" 2> /dev/null)" = "$MOLTENVK_REV" ]; then
-    echo "moltenvk-build: $MOLTENVK_REV is already built in $dir/lib"
+if [ -f "$lib" ] && [ "$(cat "$dir/lib/MOLTENVK_REV" 2> /dev/null)" = "$stamp" ]; then
+    echo "moltenvk-build: $stamp is already built in $dir/lib"
     exit 0
 fi
 for tool in cmake ninja git; do
@@ -45,6 +52,13 @@ if [ "$(git -C "$dir/MoltenVK" rev-parse -q --verify HEAD 2> /dev/null)" != "$MO
     git -C "$dir/MoltenVK" checkout -q --force FETCH_HEAD
     rm -rf "$dir/build"
 fi
+git -C "$dir/MoltenVK" checkout -q --force -- .
+for patch in "$here"/moltenvk/*.patch; do
+    git -C "$dir/MoltenVK" apply "$patch" || {
+        echo "moltenvk-build: $(basename "$patch") does not apply to $MOLTENVK_REV" >&2
+        exit 1
+    }
+done
 
 # The driver logs its errors only. At the level of warnings it says one thing
 # hundreds of times a minute in a match, that Metal cannot disable primitive
@@ -86,5 +100,5 @@ strip -x -o "$lib.new" "$built"
 codesign --force --sign - "$lib.new" 2> /dev/null
 mv "$lib.new" "$lib"
 cp "$dir/MoltenVK/LICENSE" "$dir/lib/LICENSE"
-printf '%s\n' "$MOLTENVK_REV" > "$dir/lib/MOLTENVK_REV"
-echo "moltenvk-build: MoltenVK $MOLTENVK_REV is built in $dir/lib ($(lipo -archs "$lib"))"
+printf '%s\n' "$stamp" > "$dir/lib/MOLTENVK_REV"
+echo "moltenvk-build: MoltenVK $stamp is built in $dir/lib ($(lipo -archs "$lib"))"
