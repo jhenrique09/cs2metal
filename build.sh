@@ -3,9 +3,10 @@
 #
 #   ./build.sh                build what is missing or changed, then install
 #   ./build.sh --host-only    only the host program; keep the installed guest library
+#                             and Vulkan driver
 #   ./build.sh --force-guest  build the guest's C library from source again
 #
-# Three things are built:
+# Four things are built:
 #
 # 1. The host program, cs2metal: an x86-64 macOS binary that runs under Rosetta 2.
 #    Built with cargo, and installed inside an application bundle,
@@ -33,7 +34,13 @@
 #    here; run.sh writes them again before every start anyway, so an update of
 #    either never needs a build.
 #
-# Needs: the Xcode command line tools and rustup (for the host program).
+# 4. The Vulkan driver: MoltenVK at a pinned commit of its main branch
+#    (tools/moltenvk-build.sh, docs/MOLTENVK_BUILD_DECISION.md), because the
+#    Vulkan SDK's release draws the game without the colour of its textures.
+#    It takes a few minutes, once, and is installed in ~/cs2-metal/bin/vulkan.
+#
+# Needs: the Xcode command line tools and rustup (for the host program), and
+# CMake and Ninja (for the Vulkan driver).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -97,6 +104,13 @@ else
     guest_library
 fi
 
+if [ "$host_only" = 1 ]; then
+    [ -f "$driver_manifest" ] || fail "no Vulkan driver installed yet: run ./build.sh without --host-only"
+else
+    say "building the Vulkan driver (MoltenVK at a pinned commit; a few minutes the first time)"
+    tools/moltenvk-build.sh "$moltenvk_dir"
+fi
+
 say "installing to $bin_dir"
 mkdir -p "$bin_dir" "$data_dir" "$logs_dir"
 # The program is written beside its place and renamed, so a running game keeps
@@ -114,6 +128,9 @@ if [ "$host_only" = 0 ]; then
     rm -rf "$guest_dir.new/shims" "$guest_dir.new/SDL_EXPORTS"
     rm -rf "$guest_dir"
     mv "$guest_dir.new" "$guest_dir"
+fi
+if [ "$host_only" = 0 ]; then
+    install_driver || fail "the Vulkan driver is not in $moltenvk_dir/lib: tools/moltenvk-build.sh did not build it"
 fi
 if [ -f "$game_dir/game/bin/linuxsteamrt64/libSDL3.so.0" ] && [ -f "$steam_client/steamclient.dylib" ]; then
     say "writing the shims"

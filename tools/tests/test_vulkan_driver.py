@@ -1,0 +1,124 @@
+"""Tests for the pinned Vulkan driver: tools/moltenvk-build.sh and the helpers
+of tools/common.sh that install it and name it to the Vulkan loader. Nothing
+here fetches or builds MoltenVK."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parents[1]
+BUILD = TOOLS / "moltenvk-build.sh"
+COMMON = TOOLS / "common.sh"
+
+
+def pinned_commit() -> str:
+    found = re.search(r"^MOLTENVK_REV=([0-9a-f]{40})$", BUILD.read_text(), re.MULTILINE)
+    assert found, "tools/moltenvk-build.sh pins a full commit"
+    return found.group(1)
+
+
+def built(root: Path, commit: str) -> Path:
+    """A stand-in for what the build leaves in <dir>/lib."""
+    lib = root / "moltenvk" / "lib"
+    lib.mkdir(parents=True)
+    (lib / "libMoltenVK.dylib").write_text("driver\n")
+    (lib / "MOLTENVK_REV").write_text(commit + "\n")
+    return lib.parent
+
+
+class BuildTests(unittest.TestCase):
+    def test_a_commit_already_built_is_not_built_again(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            directory = built(Path(root), pinned_commit())
+            done = subprocess.run([str(BUILD), str(directory)], capture_output=True, text=True, check=False)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("already built", done.stdout)
+            self.assertEqual(sorted(p.name for p in directory.iterdir()), ["lib"])
+
+    def test_another_commit_s_build_is_not_taken_for_the_pinned_one(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            directory = built(Path(root), "0" * 40)
+            # Without CMake and Ninja the build stops before it fetches anything.
+            done = subprocess.run(
+                [str(BUILD), str(directory)],
+                capture_output=True,
+                text=True,
+                check=False,
+                env={"PATH": "/usr/bin:/bin", "HOME": root},
+            )
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("not found", done.stderr)
+            self.assertNotIn("already built", done.stdout)
+
+
+class DriverTests(unittest.TestCase):
+    def run_helpers(self, root: Path, script: str, **extra: str) -> subprocess.CompletedProcess[str]:
+        env = {
+            "PATH": os.environ["PATH"],
+            "HOME": str(root),
+            "CS2METAL_HOME": str(root / "home"),
+            "CS2METAL_MOLTENVK_DIR": str(root / "moltenvk"),
+            **extra,
+        }
+        return subprocess.run(
+            ["bash", "-euc", f'. "{COMMON}"; {script}'], capture_output=True, text=True, check=False, env=env
+        )
+
+    def test_the_installed_driver_has_a_manifest_that_names_it_beside_itself(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            built(Path(root), pinned_commit())
+            done = self.run_helpers(Path(root), "install_driver")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            installed = Path(root) / "home" / "bin" / "vulkan"
+            self.assertEqual(
+                sorted(p.name for p in installed.iterdir()),
+                ["MOLTENVK_REV", "MoltenVK_icd.json", "libMoltenVK.dylib"],
+            )
+            self.assertEqual((installed / "MOLTENVK_REV").read_text().strip(), pinned_commit())
+            icd = json.loads((installed / "MoltenVK_icd.json").read_text())["ICD"]
+            # A relative path with a slash: the loader takes it from the manifest's directory.
+            self.assertEqual(icd["library_path"], "./libMoltenVK.dylib")
+            self.assertIs(icd["is_portability_driver"], True)
+
+    def test_nothing_is_installed_where_the_driver_is_not_built(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            done = self.run_helpers(Path(root), "install_driver")
+            self.assertNotEqual(done.returncode, 0)
+            self.assertFalse((Path(root) / "home").exists())
+
+    def test_the_host_is_pointed_at_the_installed_driver(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            built(Path(root), pinned_commit())
+            done = self.run_helpers(Path(root), 'install_driver; use_installed_driver; echo "$VK_DRIVER_FILES"')
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertEqual(done.stdout.strip(), str(Path(root) / "home" / "bin" / "vulkan" / "MoltenVK_icd.json"))
+
+    def test_a_driver_named_in_the_environment_is_kept(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            built(Path(root), pinned_commit())
+            for name in ("VK_DRIVER_FILES", "VK_ICD_FILENAMES"):
+                done = self.run_helpers(
+                    Path(root),
+                    'install_driver; use_installed_driver; echo "${VK_DRIVER_FILES:-}|${VK_ICD_FILENAMES:-}"',
+                    **{name: "/elsewhere/icd.json"},
+                )
+                self.assertEqual(done.returncode, 0, done.stderr)
+                expected = "/elsewhere/icd.json|" if name == "VK_DRIVER_FILES" else "|/elsewhere/icd.json"
+                self.assertEqual(done.stdout.strip(), expected)
+
+    def test_without_a_driver_the_start_is_refused(self) -> None:
+        # The host would fall back on the Vulkan SDK's MoltenVK, which draws
+        # the game without the colour of its textures.
+        with tempfile.TemporaryDirectory() as root:
+            done = self.run_helpers(Path(root), "use_installed_driver")
+            self.assertNotEqual(done.returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

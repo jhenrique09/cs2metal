@@ -55,6 +55,7 @@
 #                                    reports each step's count and time every 3000 frames
 #   CS2METAL_THREAD_TRACE=1          every ten seconds, the busiest threads by name
 #   CS2METAL_*                       diagnostics, passed through (e.g. CS2METAL_SDL_TRACE=1)
+#   VK_DRIVER_FILES=<manifest>       another Vulkan driver than the installed MoltenVK
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -98,6 +99,11 @@ if [ "$native" = 1 ]; then
 fi
 
 [ -x "$host_bin" ] || fail "cs2metal is not installed in $bin_dir: run ./install.sh, or ./build.sh, in the checkout"
+# The Vulkan driver build.sh installed: MoltenVK at a pinned commit, not the
+# Vulkan SDK's release, which draws the game without the colour of its textures
+# (docs/MOLTENVK_BUILD_DECISION.md). VK_DRIVER_FILES in the environment names
+# another.
+use_installed_driver || fail "the Vulkan driver is not installed in $driver_dir: run ./build.sh in the checkout"
 [ -d "$game_dir/game" ] || fail "the game is not in $game_dir: run ./install.sh in the checkout"
 game_running && fail "the game is already running; quit it first"
 
@@ -159,13 +165,13 @@ else
 fi
 
 # The graphics device's vendor and device ids, in decimal, as the Vulkan SDK's
-# vulkaninfo reports them for MoltenVK; nothing if the SDK is not found.
+# vulkaninfo reports them for the driver the game will use; nothing if the SDK
+# is not found.
 device_ids() {
     local sdk ids
     sdk="$(vulkan_sdk)"
     [ -x "$sdk/bin/vulkaninfo" ] || return 0
-    ids="$(VK_DRIVER_FILES="$sdk/share/vulkan/icd.d/MoltenVK_icd.json" \
-        "$sdk/bin/vulkaninfo" --summary 2> /dev/null |
+    ids="$("$sdk/bin/vulkaninfo" --summary 2> /dev/null |
         awk '$1 == "vendorID" && !v { v = $3 } $1 == "deviceID" && !d { d = $3 } END { print v, d }')"
     # shellcheck disable=SC2086
     case "$ids" in

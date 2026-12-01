@@ -8,9 +8,9 @@
 # What it does, in order:
 #
 # 1. Checks the Mac: Apple silicon, Rosetta 2, the Xcode command line tools,
-#    rustup, the Vulkan SDK, and a way to get the guest's C library (Docker,
-#    unless the library is already built or given: see build.sh). It says how to
-#    install what is missing.
+#    rustup, CMake and Ninja, the Vulkan SDK, and a way to get the guest's C
+#    library (Docker, unless the library is already built or given: see
+#    build.sh). It says how to install what is missing.
 # 2. Steam for macOS: tells you to install it and sign in, and waits. Do NOT
 #    install Counter-Strike 2 from that client: it would download the game
 #    without the Linux programs this host runs. Steam itself is needed, as the
@@ -21,8 +21,8 @@
 # 5. The Steam Linux Runtime 3.0 ("sniper"), 305 MB, of which the libraries the
 #    game needs (tools/runtime-libraries.txt, 8 MB) are kept, into
 #    ~/cs2-metal/data/sniper.
-# 6. ./build.sh: the host program, the guest's patched C library, and the shims,
-#    installed to ~/cs2-metal/bin.
+# 6. ./build.sh: the host program, the guest's patched C library, the shims,
+#    and the Vulkan driver, installed to ~/cs2-metal/bin.
 # 7. The integrity baseline: a checksum of every game file, which cs2metal
 #    verifies before each start.
 # 8. Asks whether to make an application shortcut, and whether to add it to Steam.
@@ -75,8 +75,13 @@ if ! glibc_at_hand; then
         need "Docker, running" "start OrbStack or Docker Desktop"
     fi
 fi
+# The Vulkan driver is built from source, once (tools/moltenvk-build.sh).
+if [ ! -f "$moltenvk_dir/lib/libMoltenVK.dylib" ]; then
+    command -v cmake > /dev/null && command -v ninja > /dev/null ||
+        need "CMake and Ninja, to build the Vulkan driver once" "brew install cmake ninja"
+fi
 sdk="$(vulkan_sdk)"
-if [ -z "$sdk" ] || [ ! -f "$sdk/lib/libMoltenVK.dylib" ] || [ ! -d "$sdk/lib/SDL3.xcframework" ]; then
+if [ -z "$sdk" ] || [ ! -f "$sdk/lib/libvulkan.1.dylib" ] || [ ! -d "$sdk/lib/SDL3.xcframework" ]; then
     need "the Vulkan SDK for macOS, with SDL3" \
         "download the installer from https://vulkan.lunarg.com/sdk/home and keep its default location, ~/VulkanSDK"
 fi

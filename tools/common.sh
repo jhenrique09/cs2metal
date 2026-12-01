@@ -6,6 +6,7 @@
 #           shims, and these scripts
 #   data/   steamcmd, the game, what the game writes, the C++ runtime, the baseline
 #   logs/   one log per session
+#   src/    what is fetched and built from source: FEXCore, MoltenVK
 #
 # CS2METAL_HOME moves it, for tests; nothing else should need to.
 
@@ -24,6 +25,13 @@ overlay_dir="$data_dir/cs2-linux.overlay"
 runtime_dir="$data_dir/sniper"
 steamcmd_dir="$data_dir/steamcmd"
 baseline="$data_dir/baselines/cs2-linux.json"
+
+# The Vulkan driver is MoltenVK at the commit tools/moltenvk-build.sh pins, not
+# the Vulkan SDK's release (docs/MOLTENVK_BUILD_DECISION.md): built in
+# moltenvk_dir, installed in driver_dir with a manifest for the Vulkan loader.
+moltenvk_dir="${CS2METAL_MOLTENVK_DIR:-$CS2METAL_HOME/src/moltenvk-pinned}"
+driver_dir="$bin_dir/vulkan"
+driver_manifest="$driver_dir/MoltenVK_icd.json"
 
 # Counter-Strike 2's Steam app.
 app_id=730
@@ -73,6 +81,48 @@ vulkan_sdk() {
     else
         ls -d "$HOME"/VulkanSDK/*/macOS 2> /dev/null | sort -V | tail -1
     fi
+}
+
+# Writes, on standard output, the Vulkan loader's manifest of the MoltenVK at
+# the path given. A path with a slash that is not absolute is taken from the
+# manifest's own directory, which lets a driver move with its manifest.
+driver_manifest_for() {
+    cat << JSON
+{
+    "file_format_version": "1.0.0",
+    "ICD": {
+        "library_path": "$1",
+        "api_version": "1.4.0",
+        "is_portability_driver": true
+    }
+}
+JSON
+}
+
+# Installs the driver tools/moltenvk-build.sh built, with its manifest and the
+# commit it was built from. The library is written beside its place and
+# renamed, so a running game keeps the one it loaded. Fails, having installed
+# nothing, where the driver is not built.
+install_driver() {
+    local built="$moltenvk_dir/lib"
+    [ -f "$built/libMoltenVK.dylib" ] && [ -f "$built/MOLTENVK_REV" ] || return 1
+    mkdir -p "$driver_dir"
+    cp "$built/libMoltenVK.dylib" "$driver_dir/libMoltenVK.dylib.new"
+    mv "$driver_dir/libMoltenVK.dylib.new" "$driver_dir/libMoltenVK.dylib"
+    cp "$built/MOLTENVK_REV" "$driver_dir/MOLTENVK_REV"
+    driver_manifest_for ./libMoltenVK.dylib > "$driver_manifest"
+}
+
+# Names the installed driver to the Vulkan loader, in the environment the host
+# starts in, unless the environment names drivers already. Fails where there
+# is neither: the host would then fall back on the Vulkan SDK's MoltenVK, which
+# draws the game without the colour of its textures.
+use_installed_driver() {
+    if [ -n "${VK_DRIVER_FILES:-}" ] || [ -n "${VK_ICD_FILENAMES:-}" ]; then
+        return 0
+    fi
+    [ -f "$driver_manifest" ] && [ -f "$driver_dir/libMoltenVK.dylib" ] || return 1
+    export VK_DRIVER_FILES="$driver_manifest"
 }
 
 # Runs steamcmd from its own directory, without a terminal to read from.

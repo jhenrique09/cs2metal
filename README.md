@@ -83,7 +83,8 @@ time, macOS may ask you to allow the app in System Settings, Privacy & Security.
 ```
 
 It checks what must be on the Mac (Rosetta 2, the Xcode command line tools,
-[rustup](https://rustup.rs), the Vulkan SDK, and Docker for one step of the build)
+[rustup](https://rustup.rs), CMake and Ninja, the Vulkan SDK, and Docker for one
+step of the build)
 and says how to get what is missing; has you install Steam for macOS and sign in;
 downloads the Linux build of the game with Valve's steamcmd, and the runtime libraries
 it needs; builds everything; and offers to make an application shortcut and add it to

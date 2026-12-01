@@ -18,7 +18,9 @@
 #     needs no Rosetta: the host, steamcmd, and Steam are all arm64;
 #   - the guest's C library, checked against guest/glibc/SHA256SUMS;
 #   - from the Vulkan SDK, thinned to arm64: SDL3.framework, the Vulkan loader,
-#     MoltenVK, and vulkaninfo;
+#     and vulkaninfo;
+#   - MoltenVK at the commit tools/moltenvk-build.sh pins, which must have run,
+#     thinned to arm64 (docs/MOLTENVK_BUILD_DECISION.md);
 #   - tools/low-preset.sh, the string tables, and the licences.
 # Nothing of Valve's is in it: the game, steamcmd, and the Steam runtime are
 # downloaded by the app on the player's Mac.
@@ -32,6 +34,8 @@
 #                              in System Settings the first time
 #   CS2METAL_NOTARY_PROFILE    a notarytool keychain profile: notarize and staple
 #   VULKAN_SDK, CS2METAL_GLIBC_FROM: as in build.sh
+#   CS2METAL_MOLTENVK_DIR      where tools/moltenvk-build.sh built the driver
+#                              (default ~/cs2-metal/src/moltenvk-pinned)
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -63,7 +67,11 @@ fi
 case "$repository" in */*) ;; *) repository="" ;; esac
 
 sdk="$(vulkan_sdk)"
-[ -n "$sdk" ] && [ -f "$sdk/lib/libMoltenVK.dylib" ] || fail "no Vulkan SDK (set VULKAN_SDK or install it in ~/VulkanSDK)"
+[ -n "$sdk" ] && [ -f "$sdk/lib/libvulkan.1.dylib" ] || fail "no Vulkan SDK (set VULKAN_SDK or install it in ~/VulkanSDK)"
+# Not the SDK's MoltenVK, whose release draws the game without the colour of
+# its textures.
+moltenvk="$moltenvk_dir/lib"
+[ -f "$moltenvk/libMoltenVK.dylib" ] || fail "MoltenVK is not built: run tools/moltenvk-build.sh, then this again"
 sdl="$sdk/lib/SDL3.xcframework/macos-arm64_x86_64/SDL3.framework"
 [ -d "$sdl" ] || fail "the Vulkan SDK has no universal SDL3.framework at $sdl"
 
@@ -118,17 +126,8 @@ cp "$dist/artwork/AppIcon.icns" "$contents/Helpers/cs2metal.app/Contents/Resourc
 ditto "$sdl" "$contents/Frameworks/SDL3.framework"
 rm -rf "$contents/Frameworks/SDL3.framework/Headers" "$contents/Frameworks/SDL3.framework/Versions/Current/Headers" \
     "$contents/Frameworks/SDL3.framework/Resources/CMake" "$contents/Frameworks/SDL3.framework/Versions/Current/Resources/CMake"
-cp "$sdk/lib/libvulkan.1.dylib" "$sdk/lib/libMoltenVK.dylib" "$contents/Frameworks/"
-cat > "$contents/Resources/vulkan/icd.d/MoltenVK_icd.json" << JSON
-{
-    "file_format_version": "1.0.0",
-    "ICD": {
-        "library_path": "../../../Frameworks/libMoltenVK.dylib",
-        "api_version": "1.4.0",
-        "is_portability_driver": true
-    }
-}
-JSON
+cp "$sdk/lib/libvulkan.1.dylib" "$moltenvk/libMoltenVK.dylib" "$contents/Frameworks/"
+driver_manifest_for ../../../Frameworks/libMoltenVK.dylib > "$contents/Resources/vulkan/icd.d/MoltenVK_icd.json"
 cp "$sdk/bin/vulkaninfo" "$contents/Helpers/vulkaninfo"
 install_name_tool -add_rpath @executable_path/../Frameworks "$contents/Helpers/vulkaninfo" 2> /dev/null || true
 # Only the arm64 slices: nothing in the app runs under Rosetta.
@@ -143,6 +142,7 @@ cp LICENSE "$contents/Resources/licenses/cs2metal-GPL-3.0.txt"
 cp launcher/THIRD_PARTY.md "$contents/Resources/licenses/THIRD_PARTY.md"
 cp "$sdl/Resources/LICENSE.txt" "$contents/Resources/licenses/SDL3-zlib.txt"
 [ -f "$sdk/../Licenses/LICENSE.txt" ] && cp "$sdk/../Licenses/LICENSE.txt" "$contents/Resources/licenses/VulkanSDK.txt"
+[ -f "$moltenvk/LICENSE" ] && cp "$moltenvk/LICENSE" "$contents/Resources/licenses/MoltenVK-Apache-2.0.txt"
 fex_license="${CS2METAL_FEX_DIR:-$HOME/cs2-metal/src/fex-native}/FEX/LICENSE"
 [ -f "$fex_license" ] && cp "$fex_license" "$contents/Resources/licenses/FEX-MIT.txt"
 

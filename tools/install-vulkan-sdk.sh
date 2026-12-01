@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs the LunarG Vulkan SDK for macOS without its window, for CI: the
-# app carries its SDL3.framework, Vulkan loader, MoltenVK, and vulkaninfo.
+# app carries its SDL3.framework, Vulkan loader, and vulkaninfo. Its MoltenVK
+# is not carried: tools/moltenvk-build.sh builds the driver.
 #
 #   tools/install-vulkan-sdk.sh [version] [dir]
 #

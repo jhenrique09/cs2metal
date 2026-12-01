@@ -27,6 +27,9 @@ not be initialized, which the first client boot showed.
    SDK's (`CS2METAL_VULKAN_LOADER` names another). It points the loader at the
    SDK's MoltenVK manifest unless `VK_DRIVER_FILES` is set, the driver the
    [Vulkan driver measurement](VULKAN_DRIVER_MEASUREMENT_2026-11-27.md) chose.
+   `run.sh` and the app always set it, to MoltenVK built from a pinned commit:
+   the SDK's release draws the game without the colour of its textures
+   ([decision](MOLTENVK_BUILD_DECISION.md)).
 3. Every function pointer the loader hands out, through either lookup function,
    reaches the guest as a host thunk. Handles, structures, and `pNext` chains cross
    unchanged, since both sides are x86-64 System V.
@@ -72,8 +75,8 @@ measured yet.
 shading language, that to a Metal library, a function from the library, the
 pipeline state), how many it did and how long they took, and the same for
 encoding command buffers, the GPU's execution of them, and presents. The host
-sets MoltenVK's log level to info for it, since the SDK's build says nothing
-below a warning by default. On a map loaded for the first time (client boot 88
+sets MoltenVK's log level to info for it, since the driver's build says nothing
+below an error by default. On a map loaded for the first time (client boot 88
 of 27 November 2026, two minutes on `de_nuke`), Metal's compiler turning its
 shading language into libraries took 16.4 s of the 20.6 s spent making
 pipelines, the pipeline states 3.8 s, and the translation of SPIR-V 0.7 s: the

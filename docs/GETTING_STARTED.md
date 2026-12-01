@@ -37,7 +37,8 @@ to be the first to run those, and report what happens.
 | Xcode command line tools | The compiler driver, `objdump`, `python3` | `xcode-select --install` |
 | rustup | Building the host | <https://rustup.rs> |
 | Docker, running | One step of the build, once: the guest's C library, in a Linux container. Not needed if you have the six libraries already (see [Build](#build)) | [OrbStack](https://orbstack.dev) or Docker Desktop |
-| Vulkan SDK for macOS | MoltenVK, the Vulkan loader, and SDL 3, as x86-64 libraries | The installer from <https://vulkan.lunarg.com/sdk/home>, in its default place, `~/VulkanSDK` |
+| CMake and Ninja | One step of the build, once: the Vulkan driver, MoltenVK | `brew install cmake ninja` |
+| Vulkan SDK for macOS | The Vulkan loader and SDL 3, as x86-64 libraries | The installer from <https://vulkan.lunarg.com/sdk/home>, in its default place, `~/VulkanSDK` |
 | Steam for macOS, signed in | The Steam the game talks to | <https://store.steampowered.com/about/> |
 
 **Do not install Counter-Strike 2 from Steam for macOS.** That client downloads the
@@ -193,7 +194,7 @@ because it writes its list of shortcuts when it quits; the list is copied first
 ./build.sh
 ```
 
-It builds three things on this Mac and installs them to `~/cs2-metal/bin`:
+It builds four things on this Mac and installs them to `~/cs2-metal/bin`:
 
 1. **The host program**, with cargo, for `x86_64-apple-darwin`, installed inside
    an application bundle, `~/cs2-metal/bin/cs2metal.app`. The bundle's `Info.plist`
@@ -222,6 +223,15 @@ It builds three things on this Mac and installs them to `~/cs2-metal/bin`:
    the game and Steam are installed, and `run.sh` writes them again before every
    start.
 
+4. **The Vulkan driver**: MoltenVK at a commit of its main branch that
+   `tools/moltenvk-build.sh` pins, built with CMake and Ninja in a few minutes,
+   once, into `~/cs2-metal/src/moltenvk-pinned`, and installed in
+   `~/cs2-metal/bin/vulkan` with a manifest for the Vulkan loader. The Vulkan
+   SDK's own MoltenVK, release 1.4.2, draws the game without the colour of its
+   textures ([decision](MOLTENVK_BUILD_DECISION.md)). `run.sh` names the
+   installed driver to the loader; `VK_DRIVER_FILES` in the environment names
+   another.
+
 So Docker is needed for one step, the first time, and not at all with
 `CS2METAL_GLIBC_FROM`:
 
@@ -230,7 +240,7 @@ CS2METAL_GLIBC_FROM=<directory> ./build.sh
 ```
 
 `--force-guest` builds the C library from source again, and `--host-only` builds
-and installs only the host program. `tools/check.sh` runs the checks every commit
+and installs only the host program, keeping the installed library and driver. `tools/check.sh` runs the checks every commit
 must pass.
 
 ## Remove

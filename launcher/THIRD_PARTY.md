@@ -11,7 +11,7 @@ unchanged unless said otherwise:
 | FEXCore (FEX-Emu), with the macOS port of AArchX | linked into `Helpers/cs2metal-native.app` | MIT (FEX), LGPL-2.1-or-later (the port) | github.com/FEX-Emu/FEX and github.com/mont127/AArchX, at the revisions pinned in `tools/fex-build.sh` |
 | SDL 3 | `Frameworks/SDL3.framework` | zlib | github.com/libsdl-org/SDL, as shipped in the LunarG Vulkan SDK |
 | Vulkan loader | `Frameworks/libvulkan.1.dylib` | Apache-2.0 | github.com/KhronosGroup/Vulkan-Loader, as shipped in the LunarG Vulkan SDK |
-| MoltenVK | `Frameworks/libMoltenVK.dylib` | Apache-2.0 | github.com/KhronosGroup/MoltenVK, as shipped in the LunarG Vulkan SDK |
+| MoltenVK, with the libraries it links (SPIRV-Cross, SPIRV-Tools, cereal) | `Frameworks/libMoltenVK.dylib` | Apache-2.0 (cereal: BSD-3-Clause) | github.com/KhronosGroup/MoltenVK at the commit pinned in `tools/moltenvk-build.sh`, which builds it; its dependencies at the revisions that commit names |
 | vulkaninfo | `Helpers/vulkaninfo` | Apache-2.0 | github.com/KhronosGroup/Vulkan-Tools, as shipped in the LunarG Vulkan SDK |
 
 Because the native host links LGPL code statically, the whole program is

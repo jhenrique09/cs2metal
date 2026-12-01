@@ -20,8 +20,8 @@ loads (SDL 3, the Vulkan loader, MoltenVK) are carried as arm64 only.
 
 ## Why an app
 
-The scripts need the Xcode command line tools, rustup, the Vulkan SDK, and
-Docker, and they build everything on the player's Mac. The app needs none of
+The scripts need the Xcode command line tools, rustup, CMake and Ninja, the
+Vulkan SDK, and Docker, and they build everything on the player's Mac. The app needs none of
 them: everything that is built is built once, by CI, and carried in the app.
 What the app downloads on the player's Mac is what cannot be shipped: the
 game, steamcmd, and the libraries of the Steam Linux Runtime the game needs

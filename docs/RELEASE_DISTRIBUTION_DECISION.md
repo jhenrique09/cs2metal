@@ -34,7 +34,9 @@ the built pieces asks for none.
      the native host, which is therefore offered under the GPL-3.0 with its
      whole source;
    - SDL 3 (zlib), the Vulkan loader, MoltenVK, and vulkaninfo (Apache-2.0),
-     unchanged from the LunarG Vulkan SDK.
+     unchanged from the LunarG Vulkan SDK. (Since 30 November 2026 MoltenVK is
+     built from a pinned commit of its source instead:
+     [decision](MOLTENVK_BUILD_DECISION.md).)
 3. Nothing of Valve's is in a release, and the repository still tracks no
    binary. The game, steamcmd, and the Steam Linux Runtime's libraries are
    downloaded by the app on the player's Mac, from Valve's servers, with an

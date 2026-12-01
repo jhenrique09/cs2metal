@@ -24,4 +24,7 @@ Measured on 27 and 28 November 2026: commit `5189f8de`, which calls itself 1.4.3
 presented 4% more frames than 1.4.2 over eight alternating boots, inside the
 scatter of either
 ([measurement](../../docs/MOLTENVK_MAIN_AND_SETTINGS_MEASUREMENT_2026-11-28.md)).
-The SDK's release stays the host's driver.
+The SDK's release stayed the host's driver until 30 November 2026, when it was
+found to draw the game without the colour of its textures, which this commit
+draws right: `tools/moltenvk-build.sh` now builds the host's driver from it, for
+both architectures ([decision](../../docs/MOLTENVK_BUILD_DECISION.md)).
