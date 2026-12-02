@@ -19,7 +19,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock, mpsc};
 use std::time::Duration;
 
 /// How long the game waits for a worker before it gets a stand-in, while no
@@ -348,7 +348,7 @@ enum Pipeline {
 }
 
 /// The stand-ins the game holds, by handle.
-static STAND_INS: Mutex<Option<HashMap<u64, Pipeline>>> = Mutex::new(None);
+static STAND_INS: RwLock<Option<HashMap<u64, Pipeline>>> = RwLock::new(None);
 /// How many stand-ins exist: binds look a pipeline up only when any does.
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 /// How many stand-ins' pipelines are still compiling.
@@ -405,7 +405,7 @@ fn run(job: Job) {
     if let Some(stand_in) = slot.stand_in {
         COMPILING.fetch_sub(1, Ordering::AcqRel);
         crate::pipelines::compiled_late(started.elapsed());
-        let mut table = STAND_INS.lock().ok();
+        let mut table = STAND_INS.write().ok();
         let entry = table
             .as_mut()
             .and_then(|t| t.as_mut())
@@ -482,7 +482,7 @@ pub(crate) fn create(device: u64, create: u64, destroy: u64, info: Owned) -> Opt
     let stand_in = new_stand_in();
     COMPILING.fetch_add(1, Ordering::AcqRel);
     guard.stand_in = Some(stand_in);
-    if let Ok(mut table) = STAND_INS.lock() {
+    if let Ok(mut table) = STAND_INS.write() {
         table
             .get_or_insert_with(HashMap::new)
             .insert(stand_in, Pipeline::Compiling { destroyed: false });
@@ -517,7 +517,9 @@ pub(crate) fn resolve(pipeline: u64) -> Option<u64> {
     if LIVE.load(Ordering::Acquire) == 0 {
         return Some(pipeline);
     }
-    let table = STAND_INS.lock().ok()?;
+    // Every bind of every recording thread comes here while a stand-in lives:
+    // readers do not wait for one another.
+    let table = STAND_INS.read().ok()?;
     match table.as_ref().and_then(|t| t.get(&pipeline)) {
         None => Some(pipeline),
         Some(Pipeline::Made(real)) => Some(*real),
@@ -531,7 +533,7 @@ pub(crate) fn destroy(device: u64, destroy: u64, pipeline: u64) -> bool {
     if LIVE.load(Ordering::Acquire) == 0 {
         return false;
     }
-    let Ok(mut table) = STAND_INS.lock() else {
+    let Ok(mut table) = STAND_INS.write() else {
         return false;
     };
     let Some(table) = table.as_mut() else {
@@ -773,14 +775,14 @@ mod tests {
     fn a_stand_in_resolves_once_its_pipeline_is_made_and_is_destroyed_once() {
         let stand_in = new_stand_in();
         STAND_INS
-            .lock()
+            .write()
             .expect("lock")
             .get_or_insert_with(HashMap::new)
             .insert(stand_in, Pipeline::Compiling { destroyed: false });
         assert_eq!(resolve(stand_in), None);
         assert_eq!(resolve(0x777), Some(0x777), "another pipeline is itself");
         STAND_INS
-            .lock()
+            .write()
             .expect("lock")
             .as_mut()
             .expect("table")

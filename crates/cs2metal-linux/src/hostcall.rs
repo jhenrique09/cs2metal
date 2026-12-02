@@ -25,7 +25,8 @@
 //! hooks from the game's `libsteam_api.so` and calls them later, from inside
 //! another call).
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// What a guest entry calls.
 #[derive(Debug, Clone, Copy)]
@@ -47,17 +48,101 @@ struct Entry {
     callbacks: bool,
 }
 
-static ENTRY_TARGETS: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+/// The entries, by id. Every host call looks its entry up here, from every
+/// guest thread at once and thousands of times a frame, so the lookup takes no
+/// lock: an entry is written once, before its id is published in the table's
+/// length, and never changes after. Making an entry is rare and takes
+/// [`MAKING`].
+struct Entries {
+    /// `Target`'s address or method number.
+    value: Box<[AtomicU64]>,
+    /// `FLAG_PROXY`, `FLAG_FIXED`, and `FLAG_CALLBACKS`.
+    flags: Box<[AtomicU8]>,
+    /// How many entries are published.
+    len: AtomicUsize,
+}
+
+const FLAG_PROXY: u8 = 1;
+const FLAG_FIXED: u8 = 2;
+const FLAG_CALLBACKS: u8 = 4;
+
+impl Entries {
+    fn new(capacity: usize) -> Self {
+        Self {
+            value: (0..capacity).map(|_| AtomicU64::new(0)).collect(),
+            flags: (0..capacity).map(|_| AtomicU8::new(0)).collect(),
+            len: AtomicUsize::new(0),
+        }
+    }
+
+    /// The entry `id`, if it was made.
+    fn get(&self, id: u64) -> Option<Entry> {
+        let id = usize::try_from(id).ok()?;
+        if id >= self.len.load(Ordering::Acquire) {
+            return None;
+        }
+        let (value, flags) = (
+            self.value[id].load(Ordering::Relaxed),
+            self.flags[id].load(Ordering::Relaxed),
+        );
+        Some(Entry {
+            target: if flags & FLAG_PROXY != 0 {
+                Target::ProxySlot(value)
+            } else {
+                Target::Function(value)
+            },
+            fixed: flags & FLAG_FIXED != 0,
+            callbacks: flags & FLAG_CALLBACKS != 0,
+        })
+    }
+
+    /// The id the next entry takes; `None` when the table is full. Only the
+    /// holder of [`MAKING`] calls this and [`Entries::publish`].
+    fn next(&self) -> Option<usize> {
+        let id = self.len.load(Ordering::Acquire);
+        (id < self.value.len()).then_some(id)
+    }
+
+    /// Writes entry `id`, the one [`Entries::next`] gave, and publishes it.
+    fn publish(&self, id: usize, entry: Entry) {
+        let (value, proxy) = match entry.target {
+            Target::Function(address) => (address, 0),
+            Target::ProxySlot(n) => (n, FLAG_PROXY),
+        };
+        let flags = proxy
+            | if entry.fixed { FLAG_FIXED } else { 0 }
+            | if entry.callbacks { FLAG_CALLBACKS } else { 0 };
+        self.value[id].store(value, Ordering::Relaxed);
+        self.flags[id].store(flags, Ordering::Relaxed);
+        self.len.store(id + 1, Ordering::Release);
+    }
+}
+
+/// As many entries as fit in their guest memory, at 32 bytes each.
+fn entries() -> &'static Entries {
+    static TABLE: OnceLock<Entries> = OnceLock::new();
+    TABLE.get_or_init(|| Entries::new((ENTRIES_SIZE / 32) as usize))
+}
+
+/// Held while an entry is made.
+static MAKING: Mutex<()> = Mutex::new(());
 
 /// Rewrites what a fixed entry's function returns before the guest sees it:
-/// the Steam bridge turns native interface pointers into guest proxies.
-static FIXUP: Mutex<Option<extern "C" fn(u64) -> u64>> = Mutex::new(None);
+/// the Steam bridge turns native interface pointers into guest proxies. A
+/// function's address, or 0 while none is installed; read without a lock, as
+/// the entries are.
+static FIXUP: AtomicUsize = AtomicUsize::new(0);
 
 /// Installs the return fixup of fixed entries.
 pub(crate) fn set_return_fixup(fixup: extern "C" fn(u64) -> u64) {
-    if let Ok(mut f) = FIXUP.lock() {
-        *f = Some(fixup);
-    }
+    FIXUP.store(fixup as usize, Ordering::Release);
+}
+
+/// The return fixup, if one is installed.
+fn return_fixup() -> Option<extern "C" fn(u64) -> u64> {
+    let fixup = FIXUP.load(Ordering::Acquire);
+    // SAFETY: only set_return_fixup stores here, from a function of this type.
+    (fixup != 0).then(|| unsafe { std::mem::transmute::<usize, extern "C" fn(u64) -> u64>(fixup) })
 }
 
 /// The guest memory the entries are written to, and how much of it is used.
@@ -78,10 +163,14 @@ pub(crate) fn make(target: Target, fixed: bool) -> u64 {
 /// As [`make`], and when `callbacks`, guest functions among the arguments are
 /// passed as trampolines.
 pub(crate) fn make_with(target: Target, fixed: bool, callbacks: bool) -> u64 {
-    let Ok(mut targets) = ENTRY_TARGETS.lock() else {
+    let Ok(_making) = MAKING.lock() else {
         return 0;
     };
-    let id = targets.len() as u64;
+    let table = entries();
+    let Some(slot) = table.next() else {
+        return 0;
+    };
+    let id = slot as u64;
     let mut code = Vec::with_capacity(24);
     code.extend([0x49, 0xbb]); // movabs r11, id
     code.extend(id.to_le_bytes());
@@ -89,11 +178,14 @@ pub(crate) fn make_with(target: Target, fixed: bool, callbacks: bool) -> u64 {
     code.extend(cs2metal_fex::hostcall_stub().to_le_bytes());
     let at = place(&code);
     if at != 0 {
-        targets.push(Entry {
-            target,
-            fixed,
-            callbacks,
-        });
+        table.publish(
+            slot,
+            Entry {
+                target,
+                fixed,
+                callbacks,
+            },
+        );
     }
     at
 }
@@ -139,11 +231,7 @@ fn place(code: &[u8]) -> u64 {
 /// in FEXCore's order, and its sixteen xmm registers.
 pub(crate) fn call(id: u64, regs: *mut u64, xmm: *mut u128) {
     use cs2metal_fex::reg;
-    let entry = ENTRY_TARGETS
-        .lock()
-        .ok()
-        .and_then(|t| t.get(id as usize).copied());
-    let Some(entry) = entry else {
+    let Some(entry) = entries().get(id) else {
         eprintln!("cs2metal: a guest entry called host call {id}, which does not exist");
         std::process::abort();
     };
@@ -223,11 +311,7 @@ pub(crate) fn call(id: u64, regs: *mut u64, xmm: *mut u128) {
     if traced {
         eprintln!("cs2metal:   = {r0:#x}");
     }
-    let fixup = if entry.fixed {
-        FIXUP.lock().ok().and_then(|f| *f)
-    } else {
-        None
-    };
+    let fixup = if entry.fixed { return_fixup() } else { None };
     gpr[reg::RAX] = fixup.map_or(r0, |f| f(r0));
     gpr[reg::RDX] = r1;
     vec[0] = v0;
@@ -415,7 +499,74 @@ fn name(address: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::c_string_at;
+    use super::{Entries, Entry, Target, c_string_at};
+
+    #[test]
+    fn an_entry_is_found_by_its_id_once_published_and_comes_back_as_made() {
+        let table = Entries::new(3);
+        assert!(table.get(0).is_none(), "nothing is made yet");
+        let made = [
+            (Target::Function(0x1000), false, false),
+            (Target::ProxySlot(7), true, false),
+            (Target::Function(0x2000), true, true),
+        ];
+        for (target, fixed, callbacks) in made {
+            let id = table.next().expect("room");
+            assert!(table.get(id as u64).is_none(), "not before it is published");
+            table.publish(
+                id,
+                Entry {
+                    target,
+                    fixed,
+                    callbacks,
+                },
+            );
+        }
+        for (id, (target, fixed, callbacks)) in made.into_iter().enumerate() {
+            let entry = table.get(id as u64).expect("made");
+            match (entry.target, target) {
+                (Target::Function(a), Target::Function(b))
+                | (Target::ProxySlot(a), Target::ProxySlot(b)) => assert_eq!(a, b),
+                other => panic!("{other:?}"),
+            }
+            assert_eq!((entry.fixed, entry.callbacks), (fixed, callbacks));
+        }
+        assert!(table.next().is_none(), "the table is full");
+        assert!(table.get(3).is_none());
+        assert!(table.get(u64::MAX).is_none());
+    }
+
+    #[test]
+    fn entries_are_read_while_others_are_made() {
+        let table = Entries::new(4096);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..20_000 {
+                        let len = table.len.load(std::sync::atomic::Ordering::Acquire) as u64;
+                        if len == 0 {
+                            continue;
+                        }
+                        // Every published entry holds the value it was made with.
+                        match table.get(len - 1).expect("published").target {
+                            Target::Function(address) => assert_eq!(address, 0x1000 + len - 1),
+                            Target::ProxySlot(_) => panic!("no proxy was made"),
+                        }
+                    }
+                });
+            }
+            for id in 0..4096 {
+                table.publish(
+                    id,
+                    Entry {
+                        target: Target::Function(0x1000 + id as u64),
+                        fixed: false,
+                        callbacks: false,
+                    },
+                );
+            }
+        });
+    }
 
     /// A page-aligned 4 KiB buffer holding `bytes` at `offset`.
     fn page(offset: usize, bytes: &[u8]) -> (Vec<u8>, u64) {
