@@ -108,7 +108,7 @@ struct DepotManifestsTests {
         #!/bin/sh
         cache='\(tree.manifests.depotCache.path)'
         acf='\(tree.appManifest.path)'
-        [ -f "$cache/2347770_22.manifest" ] || { echo "Error! App '730' state is 0x6 after update job."; exit 0; }
+        [ -f "$cache/2347770_22.manifest" ] || { echo "Error! App '730' state is 0x6 after update job."; exit 8; }
         printf 'new' > "$cache/2347770_33.manifest"
         sed 's/"22"/"33"/' "$acf" > "$acf.new" && mv "$acf.new" "$acf"
         echo "Success! App '730' fully installed."
@@ -145,7 +145,9 @@ struct DepotManifestsTests {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let line = refused == "22" ? Self.refused : Self.refused.replacingOccurrences(of: "Manifest: 22", with: "Manifest: \(refused)")
         // script(1) puts "^D" before the first line, as real steamcmd's
-        // banner shows.
+        // banner shows. A failed job exits with a status, as the real one
+        // does: script(1) can lose the output of a program that ends at once
+        // (seen on CI's runners), never its status.
         let script = """
         #!/bin/sh
         echo "Steam Console Client (c) Valve Corporation - version 1794537082"
@@ -155,9 +157,9 @@ struct DepotManifestsTests {
             echo "[$(date '+%Y-%m-%d %H:%M:%S')] \(line)" >> '\(log.path)'
             echo "[$(date '+%Y-%m-%d %H:%M:%S')] AppID 730 update canceled : Failed downloading 1 manifests (No connection)" >> '\(log.path)'
             echo "Error! App '730' state is 0x6 after update job."
-            exit 0
+            exit 8
         fi
-        [ -f "$acf" ] && { echo "Error! App '730' state is 0x6 after update job."; exit 0; }
+        [ -f "$acf" ] && { echo "Error! App '730' state is 0x6 after update job."; exit 8; }
         printf 'new' > "$cache/2347770_33.manifest"
         printf '%s' '\(DepotManifestsTests.appManifest([("2347770", "33")]))' > "$acf"
         echo "Success! App '730' fully installed."
