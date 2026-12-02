@@ -226,6 +226,7 @@
 "error.alreadyRunning" = "The game is already running.";
 
 "steamcmd.diskFull" = "the disk is full. Free some space, or move the game folder in Settings, and try again.";
+"steamcmd.contentServers" = "steamcmd signed in to Steam but could not fetch the game's files from Steam's content servers (%@). Steam for macOS uses its own connections, so it working does not rule this out. If a firewall such as Little Snitch or LuLu, or a security suite, filters apps, allow steamcmd (data/steamcmd in the app's folder, ~/cs2-metal by default), then try again. If it goes on, open an issue with this message.";
 "steamcmd.network" = "Steam could not be reached. Check your connection and try again.";
 "steamcmd.diskWrite" = "a file could not be written. Check the disk and try again.";
 "steamcmd.postponed" = "Steam is holding the game's updates back because it counts the game as running. Quit the game if it is open (look for Counter-Strike 2 in the Dock or in Activity Monitor), quit Steam, and try again. If it goes on, restart the Mac.";

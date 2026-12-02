@@ -116,11 +116,18 @@ public struct SteamCMD: Sendable {
     }
 
     /// The message with what Steam's content log says of this job, if it says
-    /// anything steamcmd did not.
+    /// anything steamcmd did not. When the job could not reach Steam's content
+    /// servers, the servers' own lines follow: the game's line says only "No
+    /// connection".
     func withReason(_ message: String, since: Date) -> String {
         guard let contentLog, let text = SteamContentLog.tail(of: contentLog),
               let reason = SteamContentLog.reason(in: text, since: since) else { return message }
-        return "\(message) \(SteamCMDFailure.logMarker) \(reason)"
+        var result = "\(message) \(SteamCMDFailure.logMarker) \(reason)"
+        if SteamCMDFailure.isContentServers(reason) {
+            let servers = SteamContentLog.contentServers(in: text, since: since)
+            if !servers.isEmpty { result += " \(SteamCMDFailure.serversMarker) " + servers.joined(separator: " | ") }
+        }
+        return result
     }
 
     /// Runs steamcmd under a pseudo-terminal (`script`), so that it reports
@@ -178,6 +185,16 @@ public enum SetupError: Error, Equatable, LocalizedError {
 public enum SteamCMDFailure {
     /// What joins steamcmd's message and the content log's line.
     public static let logMarker = "Steam's log:"
+    /// What joins the content servers' lines, when they are quoted.
+    public static let serversMarker = "Content servers:"
+
+    /// Whether the update stopped fetching from Steam's content servers: a
+    /// manifest or a download that failed, which the log words as "No
+    /// connection" even when the Mac is online.
+    static func isContentServers(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return t.contains("manifest") || t.contains("no connection") || t.contains("timeout") || t.contains("0x602")
+    }
 
     public static func explain(_ message: String) -> String {
         let m = message.lowercased()
@@ -186,6 +203,10 @@ public enum SteamCMDFailure {
         if m.contains("disk") && (m.contains("space") || m.contains("full")) || m.contains("0x202") {
             return L("steamcmd.diskFull")
         }
+        // Signed in, but the manifest could not be fetched from the content
+        // servers: Steam for macOS working says nothing about steamcmd's own
+        // connections, so a per-app firewall is the first suspect (issue #7).
+        if m.contains("failed downloading") && m.contains("manifest") { return L("steamcmd.contentServers", message) }
         if m.contains("no connection") || m.contains("timeout") || m.contains("0x602") { return L("steamcmd.network") }
         if m.contains("write") { return L("steamcmd.diskWrite") }
         // "Update required" and "fully installed": the job ended without

@@ -162,6 +162,10 @@ struct SteamCMDTests {
         #expect(SteamCMDFailure.explain(held).contains("counts the game as running"))
         let full = bare + " Steam's log: AppID 730 update canceled : Not enough disk space"
         #expect(SteamCMDFailure.explain(full).contains("disk is full"))
+        let manifest = bare + " Steam's log: AppID 730 update canceled : Failed downloading 1 manifests (No connection)"
+        #expect(SteamCMDFailure.explain(manifest).contains("firewall"))
+        #expect(SteamCMDFailure.explain(manifest).contains(manifest))
+        #expect(SteamCMDFailure.explain("Error! App '730' state is 0x602 after update job.").contains("could not be reached"))
     }
 }
 
@@ -221,6 +225,48 @@ struct ContentLogTests {
         #expect(message.hasSuffix("Steam's log: App 730 updates disabled for 900 seconds (until Tue Dec  1 19:01:34 2026)"))
         #expect(SteamCMD(directory: dir).withReason("x", since: Date()) == "x")
         #expect(SteamContentLog.tail(of: log, bytes: 10)?.count == 10)
+    }
+}
+
+struct ContentServerTests {
+    /// Issue #7's job, with the server lines the game's own lines leave out.
+    static let log = """
+    [2026-12-02 17:30:40] HTTP (SteamCache,1) - cache1-xyz1.steamcontent.com (0.0.0.0:0 / 0.0.0.0:0, host: cache1-xyz1.steamcontent.com): Connection has been idle for '61' seconds, closing
+    [2026-12-02 17:31:13] Got 0 download sources and 0 caching proxies via ContentServerDirectoryService::BYieldingGetServersForSteamPipe (CellID 1 / Launcher 3)
+    [2026-12-02 17:31:13] AppID 730 App update changed : Running Update,Reconfiguring,
+    [2026-12-02 17:31:13] HTTPS (SteamCache,2) - cache2-xyz1.steamcontent.com (1.2.3.4:443 / 1.2.3.4:443, host: cache2-xyz1.steamcontent.com): cache2-xyz1.steamcontent.com/depot/1/manifest/2/5/3 - manifest request received 200 (OK) HTTP response
+    [2026-12-02 17:31:14] HTTPS (SteamCache,3) - cache3-xyz1.steamcontent.com (1.2.3.5:443 / 1.2.3.5:443, host: cache3-xyz1.steamcontent.com): cache3-xyz1.steamcontent.com/depot/1/manifest/2/5/3 - manifest request received 401 (Unauthorized) HTTP response
+    [2026-12-02 17:31:14] HTTPS (SteamCache,3) - cache3-xyz1.steamcontent.com (1.2.3.5:443 / 1.2.3.5:443, host: cache3-xyz1.steamcontent.com): cache3-xyz1.steamcontent.com/depot/1/manifest/2/5/3 - manifest request received 401 (Unauthorized) HTTP response
+    [2026-12-02 17:31:14] GetCellList - failed to get AppData for WinUI
+    [2026-12-02 17:31:14] AppID 730 update canceled : Failed downloading 1 manifests (No connection)
+    [2026-12-02 17:31:14] AppID 730 scheduler finished : removed from schedule (result No connection, state 0xe)
+    """
+
+    @Test func theSourcesAndTheServersFailuresAreRead() {
+        let lines = SteamContentLog.contentServers(in: Self.log, since: ContentLogTests.date("2026-12-02 17:31:00"))
+        #expect(lines.count == 2)
+        #expect(lines.first?.hasPrefix("Got 0 download sources") == true)
+        #expect(lines.last?.hasSuffix("received 401 (Unauthorized) HTTP response") == true)
+        #expect(SteamContentLog.contentServers(in: Self.log, since: ContentLogTests.date("2026-12-02 17:32:00")).isEmpty)
+        #expect(SteamContentLog.contentServers(in: "").isEmpty)
+        #expect(SteamContentLog.contentServers(in: ContentLogTests.log).isEmpty)
+    }
+
+    @Test func onlyAFailureToReachTheServersQuotesThem() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = dir.appendingPathComponent("content_log.txt")
+        try Self.log.write(to: log, atomically: true, encoding: .utf8)
+        let steamcmd = SteamCMD(directory: dir, contentLog: log)
+        let message = steamcmd.withReason("Error! App '730' state is 0x6 after update job.", since: ContentLogTests.date("2026-12-02 17:31:00"))
+        #expect(message.contains("Steam's log: AppID 730 update canceled : Failed downloading 1 manifests (No connection)"))
+        #expect(message.contains("Content servers: Got 0 download sources"))
+        #expect(message.hasSuffix("received 401 (Unauthorized) HTTP response"))
+
+        try ContentLogTests.log.write(to: log, atomically: true, encoding: .utf8)
+        let held = steamcmd.withReason("x", since: ContentLogTests.date("2026-12-01 18:46:00"))
+        #expect(!held.contains("Content servers:"))
     }
 }
 

@@ -225,6 +225,7 @@
 "error.alreadyRunning" = "O jogo já está aberto.";
 
 "steamcmd.diskFull" = "o disco está cheio. Libere espaço, ou mude a pasta do jogo nos Ajustes, e tente de novo.";
+"steamcmd.contentServers" = "o steamcmd entrou na Steam, mas não conseguiu baixar os arquivos do jogo dos servidores de conteúdo da Steam (%@). A Steam para macOS usa conexões próprias, então ela funcionar não descarta isso. Se um firewall como o Little Snitch ou o LuLu, ou um pacote de segurança, filtra apps, libere o steamcmd (data/steamcmd na pasta do app, ~/cs2-metal por padrão) e tente de novo. Se continuar, abra um issue com esta mensagem.";
 "steamcmd.network" = "Não foi possível falar com a Steam. Confira sua conexão e tente de novo.";
 "steamcmd.diskWrite" = "um arquivo não pôde ser gravado. Confira o disco e tente de novo.";
 "steamcmd.postponed" = "a Steam está segurando as atualizações do jogo porque acha que ele está aberto. Feche o jogo se estiver aberto (procure Counter-Strike 2 no Dock ou no Monitor de Atividade), feche a Steam e tente de novo. Se continuar, reinicie o Mac.";
