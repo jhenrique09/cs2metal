@@ -12,6 +12,13 @@
 // ExecuteThread there) and the thunk instruction that the bridges' entries use
 // to call host functions.
 //
+// Memory order: x86 promises total store order, Arm does not. When the host
+// carries com.apple.developer.cross-architecture-support, macOS 26 turns on
+// the processor's own TSO for a thread (thread_set_x86_64_compat), and every
+// thread that runs guest code gets it; FEXCore then emits plain loads and
+// stores. Without the entitlement FEXCore keeps the order in software, with
+// acquire loads and release stores.
+//
 // Faults: FEXCore's ordered loads and stores need natural alignment within 16
 // bytes, and FEXCore fixes an access that faults on it when the frontend hands
 // it the SIGBUS. Every other fault in translated code is the guest's, reported
@@ -78,6 +85,9 @@ FEXCore::Context::Context *g_ctx;
 cs2fex_syscall_fn g_syscall;
 cs2fex_hostcall_fn g_hostcall;
 uint64_t g_stubs;
+// thread_set_x86_64_compat, while the processor keeps x86's memory order for
+// every guest thread; null when FEXCore keeps it in software.
+kern_return_t (*g_hw_tso)(uint32_t);
 
 struct Thread {
     FEXCore::Core::InternalThreadState *fex;
@@ -259,7 +269,23 @@ Syscalls &g_syscalls = *new Syscalls;
 Thunks &g_thunks = *new Thunks;
 Signals &g_signals = *new Signals;
 
+// Gives the calling thread the processor's x86 memory order, when the host
+// uses it. All or nothing: translated code is shared by every thread and is
+// made without barriers, and a litmus test on an M4 Pro saw message passing
+// break whenever either of two threads lacked the switch
+// (docs/HARDWARE_TSO_MEASUREMENT_2026-12-02.md). A thread that cannot have it
+// must not run guest code.
+void hardware_tso_for_this_thread() {
+    if (!g_hw_tso) return;
+    if (const kern_return_t kr = g_hw_tso(1); kr != KERN_SUCCESS) {
+        fprintf(stderr, "cs2metal: fatal: no hardware TSO for a guest thread (thread_set_x86_64_compat: %d)\n", kr);
+        abort();
+    }
+}
+
+// The thread that calls it is the one that runs the new FEXCore thread.
 Thread *new_thread() {
+    hardware_tso_for_this_thread();
     auto *t = new Thread {};
     t->fex = g_ctx->CreateThread();
     t->callret = (uint8_t *)mmap(nullptr, CALLRET_SIZE + 2 * CALLRET_GUARD, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -723,12 +749,28 @@ int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host, uint32_t tsc
     FEXCore::Threads::Thread::SetInternalPointers({.CreateThread = create_host_thread, .CleanupAfterFork = [] {}});
     FEXCore::Config::Initialize();
     FEXCore::Config::Set(FEXCore::Config::CONFIG_SOFTWARERNG, "1");
+    // The processor's memory order, if this process may have it: the call
+    // succeeds only with the cross-architecture entitlement. FEXCore is told
+    // below, as FEX's own frontend tells it on Linux hosts with hardware TSO.
+    // CS2METAL_NO_HW_TSO=1 keeps the software order, to compare the two.
+    if (const char *off = getenv("CS2METAL_NO_HW_TSO"); !off || !*off || strcmp(off, "0") == 0) {
+        auto set = reinterpret_cast<kern_return_t (*)(uint32_t)>(dlsym(RTLD_DEFAULT, "thread_set_x86_64_compat"));
+        if (set && set(1) == KERN_SUCCESS) g_hw_tso = set;
+    }
     static const std::pair<const char *, FEXCore::Config::ConfigOption> env_options[] = {
 #define OPT_BASE(type, group, enum, json, default) {"FEX_" #enum, FEXCore::Config::ConfigOption::CONFIG_##enum},
 #include <FEXCore/Config/ConfigValues.inl>
     };
     for (const auto &[name, option] : env_options)
         if (const char *v = getenv(name)) FEXCore::Config::Set(option, v);
+    {
+        const char *tso = getenv("FEX_TSOENABLED");
+        const bool none = !g_hw_tso && tso && strcmp(tso, "0") == 0;
+        fprintf(stderr, "cs2metal: memory order: %s\n",
+                g_hw_tso ? "the processor's (hardware TSO)"
+                : none   ? "none (FEX_TSOENABLED=0): x86 programs may see their stores out of order"
+                         : "FEXCore's, in software");
+    }
     FEXCore::Config::Set(FEXCore::Config::CONFIG_IS64BIT_MODE, "1");
     FEXCore::Config::Set(FEXCore::Config::CONFIG_INTERPRETER_INSTALLED, "0");
     tsc_timer(tsc_numer, tsc_denom);
@@ -748,6 +790,8 @@ int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host, uint32_t tsc
     g_ctx->SetSyscallHandler(&g_syscalls);
     g_ctx->SetThunkHandler(&g_thunks);
     g_ctx->EnableExitOnHLT();
+    // Before any code is translated: no barriers in it from here on.
+    if (g_hw_tso) g_ctx->SetHardwareTSOSupport(true);
     if (!g_ctx->InitCore()) return -1;
 
     struct sigaction sa {};

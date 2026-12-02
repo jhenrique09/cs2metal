@@ -67,7 +67,9 @@ Build a second host, for `aarch64-apple-darwin`, on the `native` branch:
   acquire loads and release stores; AArchX measures about 17% of a threaded
   workload for it. With the entitlement it is the processor's. Asking for it
   is the owner's step: it needs a paid developer team, which this Mac does not
-  have signing identities for today.
+  have signing identities for today. Since 2 December 2026 a host signed with
+  `tools/host-entitle.sh` uses the processor's order
+  ([measurement](HARDWARE_TSO_MEASUREMENT_2026-12-02.md)).
 - Performance against the Rosetta host is **UNKNOWN** until the game runs. The
   native host becomes the default only when an alternating series of boots
   shows it at least as fast.
