@@ -206,9 +206,9 @@ pub(crate) fn created(count: u32, took: std::time::Duration) {
     };
     for line in lines {
         if line.starts_with("cs2metal: pipelines so far") && crate::async_pipelines::enabled() {
-            let (deferred, skipped) = crate::async_pipelines::counts();
+            let (deferred, skipped, waited) = crate::async_pipelines::counts();
             eprintln!(
-                "{line}; {deferred} left to compile in the background, {skipped} draws left out meanwhile"
+                "{line}; {deferred} left to compile in the background, {skipped} draws left out meanwhile, {waited} destructions waited for a worker"
             );
         } else {
             eprintln!("{line}");
