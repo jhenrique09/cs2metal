@@ -106,6 +106,15 @@ fn clock() {
     run("clock", &[], false);
 }
 
+/// Two threads passing messages keep x86's store order: in software where the
+/// host lacks the cross-architecture entitlement, in the processor where it has
+/// it. With `FEX_TSOENABLED=0` and no entitlement the same run reads about a
+/// thousand slots out of order in 327 million (2 December 2026, M4 Pro).
+#[test]
+fn memorder() {
+    run("memorder", &[], false);
+}
+
 /// The system calls numbered `number` in a traced run of a fixture, or `None`
 /// where the fixtures are not built.
 fn traced_calls(name: &str, number: u64, variables: &[(&str, &str)]) -> Option<usize> {

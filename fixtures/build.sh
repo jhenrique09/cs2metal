@@ -60,4 +60,7 @@ $cc $common $pie $link -rdynamic -pthread "$src/tlsprobe_main.c" -L. -ltlsprobe 
 # clock: the clocks through the vDSO, and sleeps and waits timed against them.
 $cc $common $pie $link -pthread "$src/clock.c" -o clock
 
+# memorder: two threads passing messages through memory, in x86's store order.
+$cc $common $pie $link -pthread "$src/memorder.c" -o memorder
+
 sha256sum $(ls | sort) > SHA256SUMS

@@ -35,4 +35,5 @@ run ifunc ./ifunc
 run scope ./scope
 run tlsprobe ./tlsprobe
 run clock ./clock
+run memorder ./memorder
 exit $status
