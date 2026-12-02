@@ -61,6 +61,13 @@ public enum Diagnostics {
         if let logs, let summary = HostTools.lastPipelineSummary(inLog: layout.logs.appendingPathComponent(logs)) {
             add("Its pipelines", summary)
         }
+        // What steamcmd and Steam last did with the game: why an update stopped.
+        let content = SteamContentLog.tail(of: steam.contentLog).map { SteamContentLog.entries(in: $0) } ?? []
+        add("Steam content log", content.isEmpty ? "no lines about the game" : "its last \(min(content.count, 12)) lines about the game:")
+        for entry in content.suffix(12) {
+            let stamp = entry.time.map { ISO8601DateFormatter.string(from: $0, timeZone: .current, formatOptions: [.withFullDate, .withFullTime, .withSpaceBetweenDateAndTime]) }
+            lines.append("  " + [stamp, entry.text.replacingOccurrences(of: home, with: "~", options: .caseInsensitive)].compactMap { $0 }.joined(separator: " "))
+        }
         return lines.joined(separator: "\n")
     }
 }

@@ -228,3 +228,5 @@
 "steamcmd.diskFull" = "the disk is full. Free some space, or move the game folder in Settings, and try again.";
 "steamcmd.network" = "Steam could not be reached. Check your connection and try again.";
 "steamcmd.diskWrite" = "a file could not be written. Check the disk and try again.";
+"steamcmd.postponed" = "Steam is holding the game's updates back because it counts the game as running. Quit the game if it is open (look for Counter-Strike 2 in the Dock or in Activity Monitor), quit Steam, and try again. If it goes on, restart the Mac.";
+"steamcmd.nothingDone" = "Steam ended the update without downloading it (%@). Quit Steam and try again. If it goes on, open an issue with the end of ~/Library/Application Support/Steam/logs/content_log.txt.";

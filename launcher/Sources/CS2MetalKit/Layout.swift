@@ -78,6 +78,8 @@ public struct SteamPaths: Sendable {
     public var overlayRenderer: URL { client.appendingPathComponent("gameoverlayrenderer.dylib") }
     public var userdata: URL { root.appendingPathComponent("userdata", isDirectory: true) }
     public var connectionLog: URL { root.appendingPathComponent("logs/connection_log.txt") }
+    /// Where Steam, and steamcmd too on macOS, says what its downloads did.
+    public var contentLog: URL { root.appendingPathComponent("logs/content_log.txt") }
 }
 
 /// The files the app carries, laid out by tools/package-app.sh.

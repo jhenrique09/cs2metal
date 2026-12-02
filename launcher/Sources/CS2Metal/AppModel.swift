@@ -138,7 +138,7 @@ final class AppModel {
 
     var layout: Layout { Layout(home: prefs.home) }
     var steam: SteamClient { SteamClient(paths: steamPaths) }
-    var steamcmd: SteamCMD { SteamCMD(directory: layout.steamcmd) }
+    var steamcmd: SteamCMD { SteamCMD(directory: layout.steamcmd, contentLog: steamPaths.contentLog) }
     var host: HostTools { HostTools(bundle: bundle, layout: layout, steam: steamPaths) }
     var playsOnline: Bool { prefs.online }
     var isBusy: Bool { activity != nil || session != nil }

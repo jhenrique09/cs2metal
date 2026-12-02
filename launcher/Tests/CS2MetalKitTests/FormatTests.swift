@@ -152,6 +152,74 @@ struct SteamCMDTests {
         #expect(SteamCMDFailure.explain("Error! App '730' state is 0x202 after update job.").contains("disk is full"))
         #expect(SteamCMDFailure.explain("something else") == "something else")
     }
+
+    @Test func aJobThatEndedWithoutDownloadingIsExplained() {
+        Localizer.shared.configure(resources: launcherRoot.appendingPathComponent("Resources"), language: .english)
+        let bare = "Error! App '730' state is 0x6 after update job."
+        #expect(SteamCMDFailure.explain(bare).contains("without downloading"))
+        #expect(SteamCMDFailure.explain(bare).contains(bare))
+        let held = bare + " Steam's log: App 730 updates disabled for 900 seconds (until Tue Dec  1 19:01:34 2026)"
+        #expect(SteamCMDFailure.explain(held).contains("counts the game as running"))
+        let full = bare + " Steam's log: AppID 730 update canceled : Not enough disk space"
+        #expect(SteamCMDFailure.explain(full).contains("disk is full"))
+    }
+}
+
+struct ContentLogTests {
+    static let log = """
+    [2026-11-30 22:44:55] AppID 730 state changed : Update Required,Fully Installed,
+    [2026-11-30 22:44:55] AppID 730 scheduler update : Priority First, not played for 185413 seconds, update disabled for 0 seconds
+    [2026-11-30 22:47:02] AppID 730 update started : download 0/36084880, store 0/0, reuse 0/180439249, delta 0/0, stage 0/232228508
+    [2026-11-30 22:47:08] AppID 730 scheduler finished : removed from schedule (result No Error, state 0xc)
+    [2026-11-30 22:50:00] AppID 440 update canceled : Failed to write
+    [2026-12-01 18:46:34] App 730 updates disabled for 900 seconds (until Tue Dec  1 19:01:34 2026)
+    [2026-12-01 18:46:40] AppID 730 scheduler finished : removed from schedule (result Suspended, state 0x6)
+    [2026-12-01 18:46:41] App 730 update disable timer expired 12 seconds ago (or is invalid).  Clearing value.
+    """
+
+    static func date(_ text: String) -> Date {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return format.date(from: text)!
+    }
+
+    @Test func onlyTheGamesLinesAreRead() {
+        let entries = SteamContentLog.entries(in: Self.log)
+        #expect(entries.count == 7)
+        #expect(entries.allSatisfy { !$0.text.contains("440") })
+        #expect(entries.first?.time == Self.date("2026-11-30 22:44:55"))
+        #expect(entries.first?.text == "AppID 730 state changed : Update Required,Fully Installed,")
+    }
+
+    @Test func theLastReasonSinceTheJobStartedIsTaken() {
+        #expect(SteamContentLog.reason(in: Self.log, since: Self.date("2026-12-01 18:46:00"))
+            == "AppID 730 scheduler finished : removed from schedule (result Suspended, state 0x6)")
+        #expect(SteamContentLog.reason(in: Self.log, since: Self.date("2026-12-01 18:46:35")) != nil)
+        #expect(SteamContentLog.reason(in: Self.log, since: Self.date("2026-12-01 18:47:00")) == nil)
+    }
+
+    @Test func aJobThatEndedWellGivesNoReason() {
+        #expect(SteamContentLog.reason(in: Self.log, since: Self.date("2026-11-30 22:44:00"))
+            == "AppID 730 scheduler finished : removed from schedule (result Suspended, state 0x6)")
+        let good = Self.log.split(separator: "\n").prefix(4).joined(separator: "\n")
+        #expect(SteamContentLog.reason(in: good) == nil)
+        #expect(SteamContentLog.reason(in: "") == nil)
+        #expect(SteamContentLog.reason(in: "[garbage\n]]]\nApp 730") == nil)
+    }
+
+    @Test func steamcmdsFailureQuotesTheLog() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = dir.appendingPathComponent("content_log.txt")
+        try Self.log.write(to: log, atomically: true, encoding: .utf8)
+        let steamcmd = SteamCMD(directory: dir, contentLog: log)
+        let message = steamcmd.withReason("Error! App '730' state is 0x6 after update job.", since: Self.date("2026-12-01 18:46:00"))
+        #expect(message.hasSuffix("Steam's log: AppID 730 scheduler finished : removed from schedule (result Suspended, state 0x6)"))
+        #expect(SteamCMD(directory: dir).withReason("x", since: Date()) == "x")
+        #expect(SteamContentLog.tail(of: log, bytes: 10)?.count == 10)
+    }
 }
 
 struct SteamClientTests {

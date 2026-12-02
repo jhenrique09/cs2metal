@@ -227,3 +227,5 @@
 "steamcmd.diskFull" = "o disco está cheio. Libere espaço, ou mude a pasta do jogo nos Ajustes, e tente de novo.";
 "steamcmd.network" = "Não foi possível falar com a Steam. Confira sua conexão e tente de novo.";
 "steamcmd.diskWrite" = "um arquivo não pôde ser gravado. Confira o disco e tente de novo.";
+"steamcmd.postponed" = "a Steam está segurando as atualizações do jogo porque acha que ele está aberto. Feche o jogo se estiver aberto (procure Counter-Strike 2 no Dock ou no Monitor de Atividade), feche a Steam e tente de novo. Se continuar, reinicie o Mac.";
+"steamcmd.nothingDone" = "a Steam encerrou a atualização sem baixá-la (%@). Feche a Steam e tente de novo. Se continuar, abra um issue com o fim de ~/Library/Application Support/Steam/logs/content_log.txt.";

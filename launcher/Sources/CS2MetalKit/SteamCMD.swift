@@ -60,11 +60,15 @@ public struct SteamCMDState: Equatable, Sendable {
 /// licence for the game, so no password is ever involved.
 public struct SteamCMD: Sendable {
     public let directory: URL
+    /// Steam's content log (SteamPaths.contentLog), where steamcmd says why an
+    /// update job ended; a failure quotes it.
+    public let contentLog: URL?
 
     public static let archive = URL(string: "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_osx.tar.gz")!
 
-    public init(directory: URL) {
+    public init(directory: URL, contentLog: URL? = nil) {
         self.directory = directory
+        self.contentLog = contentLog
     }
 
     public var script: URL { directory.appendingPathComponent("steamcmd.sh") }
@@ -94,6 +98,7 @@ public struct SteamCMD: Sendable {
     public func installGame(into game: URL, login: String = "anonymous",
                             event: @escaping @Sendable (SteamCMDEvent) -> Void) async throws {
         try FileManager.default.createDirectory(at: game, withIntermediateDirectories: true)
+        let started = Date()
         let failures = FailureBox()
         let result = try await run([
             "+@ShutdownOnFailedCommand", "1", "+@NoPromptForPassword", "1",
@@ -104,8 +109,18 @@ public struct SteamCMD: Sendable {
             if case let .failure(message) = parsed { failures.set(message) }
             event(parsed)
         }
-        if let message = failures.message { throw SetupError.steamcmd(message) }
-        guard result.status == 0 else { throw SetupError.steamcmd("steamcmd exited with status \(result.status)") }
+        if let message = failures.message { throw SetupError.steamcmd(withReason(message, since: started)) }
+        guard result.status == 0 else {
+            throw SetupError.steamcmd(withReason("steamcmd exited with status \(result.status)", since: started))
+        }
+    }
+
+    /// The message with what Steam's content log says of this job, if it says
+    /// anything steamcmd did not.
+    func withReason(_ message: String, since: Date) -> String {
+        guard let contentLog, let text = SteamContentLog.tail(of: contentLog),
+              let reason = SteamContentLog.reason(in: text, since: since) else { return message }
+        return "\(message) \(SteamCMDFailure.logMarker) \(reason)"
     }
 
     /// Runs steamcmd under a pseudo-terminal (`script`), so that it reports
@@ -161,13 +176,21 @@ public enum SetupError: Error, Equatable, LocalizedError {
 
 /// Turns steamcmd's terse failures into something to act on.
 public enum SteamCMDFailure {
+    /// What joins steamcmd's message and the content log's line.
+    public static let logMarker = "Steam's log:"
+
     public static func explain(_ message: String) -> String {
         let m = message.lowercased()
+        // Steam holds updates back while it counts the game as running.
+        if m.contains("updates disabled") { return L("steamcmd.postponed") }
         if m.contains("disk") && (m.contains("space") || m.contains("full")) || m.contains("0x202") {
             return L("steamcmd.diskFull")
         }
         if m.contains("no connection") || m.contains("timeout") || m.contains("0x602") { return L("steamcmd.network") }
         if m.contains("write") { return L("steamcmd.diskWrite") }
+        // "Update required" and "fully installed": the job ended without
+        // downloading, and steamcmd says no more.
+        if m.contains("0x6 after") { return L("steamcmd.nothingDone", message) }
         return message
     }
 }
