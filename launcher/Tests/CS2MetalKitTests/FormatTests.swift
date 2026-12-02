@@ -193,15 +193,17 @@ struct ContentLogTests {
     }
 
     @Test func theLastReasonSinceTheJobStartedIsTaken() {
+        // The cause outranks the job's end that follows it.
         #expect(SteamContentLog.reason(in: Self.log, since: Self.date("2026-12-01 18:46:00"))
+            == "App 730 updates disabled for 900 seconds (until Tue Dec  1 19:01:34 2026)")
+        #expect(SteamContentLog.reason(in: Self.log, since: Self.date("2026-12-01 18:46:36"))
             == "AppID 730 scheduler finished : removed from schedule (result Suspended, state 0x6)")
-        #expect(SteamContentLog.reason(in: Self.log, since: Self.date("2026-12-01 18:46:35")) != nil)
         #expect(SteamContentLog.reason(in: Self.log, since: Self.date("2026-12-01 18:47:00")) == nil)
     }
 
     @Test func aJobThatEndedWellGivesNoReason() {
         #expect(SteamContentLog.reason(in: Self.log, since: Self.date("2026-11-30 22:44:00"))
-            == "AppID 730 scheduler finished : removed from schedule (result Suspended, state 0x6)")
+            == "App 730 updates disabled for 900 seconds (until Tue Dec  1 19:01:34 2026)")
         let good = Self.log.split(separator: "\n").prefix(4).joined(separator: "\n")
         #expect(SteamContentLog.reason(in: good) == nil)
         #expect(SteamContentLog.reason(in: "") == nil)
@@ -216,7 +218,7 @@ struct ContentLogTests {
         try Self.log.write(to: log, atomically: true, encoding: .utf8)
         let steamcmd = SteamCMD(directory: dir, contentLog: log)
         let message = steamcmd.withReason("Error! App '730' state is 0x6 after update job.", since: Self.date("2026-12-01 18:46:00"))
-        #expect(message.hasSuffix("Steam's log: AppID 730 scheduler finished : removed from schedule (result Suspended, state 0x6)"))
+        #expect(message.hasSuffix("Steam's log: App 730 updates disabled for 900 seconds (until Tue Dec  1 19:01:34 2026)"))
         #expect(SteamCMD(directory: dir).withReason("x", since: Date()) == "x")
         #expect(SteamContentLog.tail(of: log, bytes: 10)?.count == 10)
     }

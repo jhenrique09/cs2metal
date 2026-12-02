@@ -38,9 +38,11 @@ public enum SteamContentLog {
     }
 
     /// The line that best says why the game's update did not finish, among the
-    /// lines written at or after `since`: a cancelled update, a failure, Steam
-    /// holding updates back, or a job that ended with an error. Nil when the
-    /// log says nothing of the kind.
+    /// lines written at or after `since`: the last cancelled update, failure,
+    /// or Steam holding updates back; failing those, the last job that ended
+    /// with an error. The job's end ("removed from schedule (result No
+    /// connection)") follows its cause and says less of it. Nil when the log
+    /// says nothing of the kind.
     public static func reason(in text: String, since: Date? = nil, app: Int = SteamApp.id) -> String? {
         let recent = entries(in: text, app: app).filter { entry in
             guard let since else { return true }
@@ -48,13 +50,19 @@ public enum SteamContentLog {
             // the log's whole-second stamps.
             return entry.time.map { $0 >= since.addingTimeInterval(-1) } ?? false
         }
-        return recent.last(where: { isReason($0.text) })?.text
+        return (recent.last(where: { isCause($0.text) }) ?? recent.last(where: { isReason($0.text) }))?.text
+    }
+
+    /// A line that names why the update stopped, not only that it did.
+    static func isCause(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return t.contains("update canceled") || t.contains("update cancelled") || t.contains("updates disabled")
+            || t.contains("failed")
     }
 
     static func isReason(_ text: String) -> Bool {
         let t = text.lowercased()
-        if t.contains("update canceled") || t.contains("update cancelled") || t.contains("updates disabled") { return true }
-        if t.contains("failed") { return true }
+        if isCause(text) { return true }
         if t.contains("removed from schedule"), let range = t.range(of: "(result ") {
             return !t[range.upperBound...].hasPrefix("no error")
         }
