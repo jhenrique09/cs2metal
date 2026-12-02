@@ -31,6 +31,10 @@ The documentation lives in `docs/`, in this repository. Read
 
 - Never write to, rename, or delete anything inside a game installation. Open game
   files read-only. The integrity baseline is the authority on what "unmodified" means.
+  One bounded exception, approved by the owner: the app may move steamcmd's own
+  record, `steamapps/appmanifest_730.acf`, out of the game folder when Steam
+  refuses a manifest of the installed build
+  (`docs/DEPOT_MANIFESTS_DECISION.md`).
 - Every in-memory transform of guest code or data beyond standard dynamic linking
   must have an entry in the transform registry described in `docs/ARCHITECTURE.md`,
   an accepted decision record, and a load-time counter.

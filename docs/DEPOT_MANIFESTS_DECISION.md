@@ -1,4 +1,4 @@
-# Decision: the app keeps a copy of the installed build's depot manifests
+# Decision: the app keeps a copy of the installed build's depot manifests, and works around lost ones
 
 ## Status
 
@@ -41,12 +41,31 @@ modify any Steam file":
 - The copies are the files steamcmd downloaded for this installation, kept on
   this Mac; they are never tracked or published.
 
+When a manifest is lost from both, the app works around it. If a download,
+update, or repair fails and Steam's content log shows, since the job began,
+`Failed to get manifest request code, 'Access Denied'` for a manifest of the
+installed build, the app moves steamcmd's record of the installed app,
+`<game>/steamapps/appmanifest_730.acf`, out of the game folder to
+`<home>/data/depot-manifests/appmanifest_730.acf.set-aside`, and runs the job once
+more. Without that record steamcmd needs only the current build's manifests: it
+checks every file against them, keeps those that match, and downloads the rest.
+If that job fails too and steamcmd has not written a new record, the old one is
+moved back. This is the one write inside the game folder the app makes besides
+steamcmd's own, and it is bounded:
+
+- Only that file, which is steamcmd's and not the game's: `steamapps/` is outside
+  the integrity baseline (`EXCLUDED_TOP_LEVEL`), and no game file is written,
+  renamed, or deleted by the app.
+- Only on that refusal, for a manifest the record names, read from the content
+  log; any other failure, or a log that cannot be read, leaves it in place.
+
 ## Consequences
 
 - An update no longer depends on `depotcache` keeping old manifests. The copy is
   about 3.5 MB.
-- A game whose manifests were lost before the app kept a copy is not saved by
-  this: the app cannot get those manifests back.
+- A game whose manifests were lost before the app kept a copy gets the
+  workaround: one job that reads all of the game's files (about 68 GB) and
+  downloads what changed, instead of an update.
 - `--diagnose` reports, for the installed manifests, how many `depotcache` and the
   store hold.
 - The scripts (`tools/common.sh`) do not keep the copy.

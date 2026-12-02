@@ -105,6 +105,48 @@ public struct SteamCMD: Sendable {
         let appManifest = Self.appManifest(in: game)
         manifests?.restore(appManifest: appManifest)
         let started = Date()
+        do {
+            try await update(game, login: login, started: started, event: event)
+        } catch let SetupError.steamcmd(message) {
+            // Steam refused a manifest of the installed build, which the
+            // depot cache and the app's copy both lack: steamcmd needs it only
+            // because its record says that build is installed. Without the
+            // record it checks every file against the current build instead,
+            // keeping the ones that match (docs/DEPOT_MANIFESTS_DECISION.md).
+            guard let aside = setAsideIfRefused(appManifest, since: started) else { throw SetupError.steamcmd(message) }
+            do {
+                try await update(game, login: login, started: Date(), event: event)
+            } catch {
+                let fm = FileManager.default
+                if !fm.fileExists(atPath: appManifest.path) { try? fm.moveItem(at: aside, to: appManifest) }
+                throw error
+            }
+        }
+        manifests?.keep(appManifest: appManifest)
+    }
+
+    /// Moves steamcmd's record of the installed app out of the game folder,
+    /// into the app's copy of the manifests, if Steam refused a manifest of
+    /// the installed build since `since`. Where it went, or nil.
+    func setAsideIfRefused(_ appManifest: URL, since: Date) -> URL? {
+        guard let manifests, let contentLog, let text = SteamContentLog.tail(of: contentLog) else { return nil }
+        let installed = Set(DepotManifests.installed(appManifest: appManifest))
+        guard SteamContentLog.refusedManifests(in: text, since: since).contains(where: installed.contains) else { return nil }
+        let fm = FileManager.default
+        let aside = manifests.store.appendingPathComponent(appManifest.lastPathComponent + ".set-aside")
+        do {
+            try fm.createDirectory(at: manifests.store, withIntermediateDirectories: true)
+            try? fm.removeItem(at: aside)
+            try fm.moveItem(at: appManifest, to: aside)
+            return aside
+        } catch {
+            return nil
+        }
+    }
+
+    /// One steamcmd job: download or update, and check every file.
+    private func update(_ game: URL, login: String, started: Date,
+                        event: @escaping @Sendable (SteamCMDEvent) -> Void) async throws {
         let failures = FailureBox()
         let result = try await run([
             "+@ShutdownOnFailedCommand", "1", "+@NoPromptForPassword", "1",
@@ -119,7 +161,6 @@ public struct SteamCMD: Sendable {
         guard result.status == 0 else {
             throw SetupError.steamcmd(withReason("steamcmd exited with status \(result.status)", since: started))
         }
-        manifests?.keep(appManifest: appManifest)
     }
 
     /// steamcmd's record of the app installed in `game`.

@@ -110,6 +110,23 @@ public enum SteamContentLog {
         return false
     }
 
+    /// The manifests, as `<depot>_<manifest>.manifest`, whose request code
+    /// Steam refused at or after `since`:
+    /// "CDepotDownloadMgr::BYldRequestDepotManifest(App: 730, Depot: 2347770,
+    /// Manifest: 5924479096069937098, branch: ): Failed to get manifest
+    /// request code, 'Access Denied'" (issue #7).
+    public static func refusedManifests(in text: String, since: Date? = nil) -> [String] {
+        var names: [String] = []
+        for entry in lines(in: text) where isAt(entry, orAfter: since) {
+            let t = entry.text.lowercased()
+            guard t.contains("manifest request code"), t.contains("access denied"),
+                  let match = entry.text.firstMatch(of: /Depot: (\d+), Manifest: (\d+)/) else { continue }
+            let name = "\(match.1)_\(match.2).manifest"
+            if !names.contains(name) { names.append(name) }
+        }
+        return names
+    }
+
     /// The end of the log at `url`, or nil if it cannot be read.
     public static func tail(of url: URL, bytes: Int = tailBytes) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }

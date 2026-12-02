@@ -122,4 +122,87 @@ struct DepotManifestsTests {
         #expect(tree.has(tree.manifests.store, "2347770_33.manifest"))
         #expect(!tree.has(tree.manifests.store, "2347770_22.manifest"))
     }
+
+    static let refused = "CDepotDownloadMgr::BYldRequestDepotManifest(App: 730, Depot: 2347770, Manifest: 22, branch: ): Failed to get manifest request code, 'Access Denied'"
+
+    @Test func theRefusedManifestsAreRead() {
+        let log = """
+        [2026-12-02 21:35:18] HTTPS (SteamCache,150) - cache9-fra2.steamcontent.com (198.18.0.132:443 / 127.0.0.1:1082, host: cache9-fra2.steamcontent.com): cache9-fra2.steamcontent.com/depot/731/manifest/11/5/1 - manifest request received 200 (OK) HTTP response
+        [2026-12-02 21:35:18] \(Self.refused)
+        [2026-12-02 21:35:18] \(Self.refused)
+        [2026-12-02 21:35:18] AppID 730 update canceled : Failed downloading 1 manifests (No connection)
+        """
+        #expect(SteamContentLog.refusedManifests(in: log) == ["2347770_22.manifest"])
+        #expect(SteamContentLog.refusedManifests(in: log, since: ContentLogTests.date("2026-12-02 21:36:00")).isEmpty)
+        #expect(SteamContentLog.refusedManifests(in: "Depot: 1, Manifest: 2 Access Denied").isEmpty)
+    }
+
+    /// A steamcmd that, like the real one, asks Steam for the installed
+    /// build's manifest when the depot cache lacks it and is refused; without
+    /// its record of the installed app, it installs build 33 over the files.
+    static func refusingSteamcmd(_ tree: Tree, log: URL, refused: String = "22") throws -> URL {
+        let dir = tree.root.appendingPathComponent("data/steamcmd")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let line = refused == "22" ? Self.refused : Self.refused.replacingOccurrences(of: "Manifest: 22", with: "Manifest: \(refused)")
+        // script(1) puts "^D" before the first line, as real steamcmd's
+        // banner shows.
+        let script = """
+        #!/bin/sh
+        echo "Steam Console Client (c) Valve Corporation - version 1794537082"
+        cache='\(tree.manifests.depotCache.path)'
+        acf='\(tree.appManifest.path)'
+        if [ -f "$acf" ] && [ ! -f "$cache/2347770_22.manifest" ]; then
+            echo "[$(date '+%Y-%m-%d %H:%M:%S')] \(line)" >> '\(log.path)'
+            echo "[$(date '+%Y-%m-%d %H:%M:%S')] AppID 730 update canceled : Failed downloading 1 manifests (No connection)" >> '\(log.path)'
+            echo "Error! App '730' state is 0x6 after update job."
+            exit 0
+        fi
+        [ -f "$acf" ] && { echo "Error! App '730' state is 0x6 after update job."; exit 0; }
+        printf 'new' > "$cache/2347770_33.manifest"
+        printf '%s' '\(DepotManifestsTests.appManifest([("2347770", "33")]))' > "$acf"
+        echo "Success! App '730' fully installed."
+        """
+        let program = dir.appendingPathComponent("steamcmd.sh")
+        try script.write(to: program, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        return dir
+    }
+
+    @Test func aRefusedInstalledManifestIsWorkedAroundByCheckingEveryFile() async throws {
+        let tree = try Tree([("2347770", "22")])
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let log = tree.root.appendingPathComponent("Steam/logs/content_log.txt")
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "".write(to: log, atomically: true, encoding: .utf8)
+        let dir = try Self.refusingSteamcmd(tree, log: log)
+
+        try await SteamCMD(directory: dir, contentLog: log, manifests: tree.manifests).installGame(into: tree.game) { _ in }
+        #expect(DepotManifests.installed(appManifest: tree.appManifest) == ["2347770_33.manifest"])
+        #expect(tree.has(tree.manifests.store, "appmanifest_730.acf.set-aside"))
+        #expect(tree.has(tree.manifests.store, "2347770_33.manifest"))
+    }
+
+    @Test func otherRefusalsAndOtherFailuresLeaveTheRecordInPlace() async throws {
+        let tree = try Tree([("2347770", "22")])
+        defer { try? FileManager.default.removeItem(at: tree.root) }
+        let log = tree.root.appendingPathComponent("Steam/logs/content_log.txt")
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "".write(to: log, atomically: true, encoding: .utf8)
+        let before = try String(contentsOf: tree.appManifest, encoding: .utf8)
+
+        // Steam refused the new build's manifest: the record is not the cause.
+        let dir = try Self.refusingSteamcmd(tree, log: log, refused: "33")
+        await #expect(throws: SetupError.self) {
+            try await SteamCMD(directory: dir, contentLog: log, manifests: tree.manifests).installGame(into: tree.game) { _ in }
+        }
+        #expect(try String(contentsOf: tree.appManifest, encoding: .utf8) == before)
+        #expect(!tree.has(tree.manifests.store, "appmanifest_730.acf.set-aside"))
+
+        // Without the content log the app cannot tell why: nothing is moved.
+        let silent = try Self.refusingSteamcmd(tree, log: log)
+        await #expect(throws: SetupError.self) {
+            try await SteamCMD(directory: silent, manifests: tree.manifests).installGame(into: tree.game) { _ in }
+        }
+        #expect(try String(contentsOf: tree.appManifest, encoding: .utf8) == before)
+    }
 }
