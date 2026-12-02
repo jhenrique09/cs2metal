@@ -589,7 +589,7 @@ final class AppModel {
         }
         let maps = mapTour.maps
         do {
-            if let running = GameLauncher.runningGame() {
+            if let running = GameLauncher.runningGame(hostApp: bundle.hostApp) {
                 running.activate()
                 notice = Notice(kind: .info, title: L("play.alreadyRunning"))
                 return
@@ -671,7 +671,7 @@ final class AppModel {
     private func runPlay() async {
         defer { if session == nil { activity = nil } }
         do {
-            if let running = GameLauncher.runningGame() {
+            if let running = GameLauncher.runningGame(hostApp: bundle.hostApp) {
                 running.activate()
                 notice = Notice(kind: .info, title: L("play.alreadyRunning"))
                 return

@@ -204,10 +204,11 @@ public enum GameLauncher {
         return try await NSWorkspace.shared.openApplication(at: plan.hostApp, configuration: configuration)
     }
 
-    /// The game's host if it runs, started by this app or otherwise.
+    /// The game's host if it runs, started by this app or otherwise; `hostApp`
+    /// is the bundled host, whose identifier may be its own.
     @MainActor
-    public static func runningGame() -> NSRunningApplication? {
-        ([Host.bundleIdentifier] + Host.legacyBundleIdentifiers).lazy.compactMap {
+    public static func runningGame(hostApp: URL? = nil) -> NSRunningApplication? {
+        Host.bundleIdentifiers(hostApp: hostApp).lazy.compactMap {
             NSRunningApplication.runningApplications(withBundleIdentifier: $0).first
         }.first
     }

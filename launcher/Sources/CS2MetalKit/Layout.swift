@@ -142,4 +142,17 @@ public enum Host {
     /// The Rosetta 2 host that run.sh starts from a checkout, whose game counts
     /// as running too.
     public static let legacyBundleIdentifiers = ["local.cs2metal.host"]
+
+    /// Every identifier the game's host may run under, the bundle's own first:
+    /// a host signed for hardware TSO (tools/host-entitle.sh) takes its
+    /// provisioning profile's App ID instead of ``bundleIdentifier``.
+    public static func bundleIdentifiers(hostApp: URL? = nil) -> [String] {
+        var identifiers = [bundleIdentifier] + legacyBundleIdentifiers
+        if let hostApp,
+           let info = NSDictionary(contentsOf: hostApp.appendingPathComponent("Contents/Info.plist")),
+           let own = info["CFBundleIdentifier"] as? String, !own.isEmpty, !identifiers.contains(own) {
+            identifiers.insert(own, at: 0)
+        }
+        return identifiers
+    }
 }

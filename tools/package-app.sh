@@ -36,6 +36,13 @@
 #                              app is signed ad hoc and macOS asks people to allow it
 #                              in System Settings the first time
 #   CS2METAL_NOTARY_PROFILE    a notarytool keychain profile: notarize and staple
+#   CS2METAL_HOST_PROFILE      a provisioning profile allowing
+#                              com.apple.developer.cross-architecture-support: the
+#                              host is signed with it (tools/host-entitle.sh) and the
+#                              processor keeps x86's memory order for the game. Needs
+#                              CS2METAL_SIGN_IDENTITY, or CS2METAL_HOST_SIGN_IDENTITY
+#                              when the profile names another certificate. The host
+#                              takes the profile's App ID as its identifier
 #   VULKAN_SDK, CS2METAL_GLIBC_FROM: as in build.sh
 #   CS2METAL_MOLTENVK_DIR      where tools/moltenvk-build.sh built the driver
 #                              (default ~/cs2-metal/src/moltenvk-pinned)
@@ -211,7 +218,13 @@ for host in "$contents"/Helpers/*.app; do
     for nested in "$host"/Contents/MacOS/*; do
         [ "$(basename "$nested")" = cs2 ] || sign launcher/packaging/host.entitlements "$nested"
     done
-    sign launcher/packaging/host.entitlements "$host"
+    if [ -n "${CS2METAL_HOST_PROFILE:-}" ]; then
+        host_identity="${CS2METAL_HOST_SIGN_IDENTITY:-$identity}"
+        [ "$host_identity" != "-" ] || fail "CS2METAL_HOST_PROFILE needs a signing identity (CS2METAL_SIGN_IDENTITY)"
+        tools/host-entitle.sh "$host" "$CS2METAL_HOST_PROFILE" "$host_identity"
+    else
+        sign launcher/packaging/host.entitlements "$host"
+    fi
 done
 sign launcher/packaging/launcher.entitlements "$app"
 codesign --verify --deep --strict "$app"
