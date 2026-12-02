@@ -225,6 +225,7 @@
 "error.alreadyRunning" = "O jogo já está aberto.";
 
 "steamcmd.diskFull" = "o disco está cheio. Libere espaço, ou mude a pasta do jogo nos Ajustes, e tente de novo.";
+"steamcmd.manifestDenied" = "a Steam negou ao steamcmd uma das listas de arquivos do jogo (%@). A Steam só entrega à conta com que o steamcmd entra as listas do build atual, e um update também precisa das do build instalado, que a pasta depotcache da Steam já não tem. Sua rede está bem. Tente de novo; se continuar, abra um issue com esta mensagem.";
 "steamcmd.contentServers" = "o steamcmd entrou na Steam, mas não conseguiu baixar os arquivos do jogo dos servidores de conteúdo da Steam (%@). A Steam para macOS usa conexões próprias, então ela funcionar não descarta isso. Se um firewall como o Little Snitch ou o LuLu, ou um pacote de segurança, filtra apps, libere o steamcmd (data/steamcmd na pasta do app, ~/cs2-metal por padrão) e tente de novo. Se continuar, abra um issue com esta mensagem.";
 "steamcmd.network" = "Não foi possível falar com a Steam. Confira sua conexão e tente de novo.";
 "steamcmd.diskWrite" = "um arquivo não pôde ser gravado. Confira o disco e tente de novo.";

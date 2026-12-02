@@ -226,6 +226,7 @@
 "error.alreadyRunning" = "The game is already running.";
 
 "steamcmd.diskFull" = "the disk is full. Free some space, or move the game folder in Settings, and try again.";
+"steamcmd.manifestDenied" = "Steam refused steamcmd one of the lists of the game's files (%@). Steam gives the account steamcmd signs in with only the current build's lists, and an update also needs the installed build's, which Steam's depotcache folder no longer holds. Your network is fine. Try again; if it goes on, open an issue with this message.";
 "steamcmd.contentServers" = "steamcmd signed in to Steam but could not fetch the game's files from Steam's content servers (%@). Steam for macOS uses its own connections, so it working does not rule this out. If a firewall such as Little Snitch or LuLu, or a security suite, filters apps, allow steamcmd (data/steamcmd in the app's folder, ~/cs2-metal by default), then try again. If it goes on, open an issue with this message.";
 "steamcmd.network" = "Steam could not be reached. Check your connection and try again.";
 "steamcmd.diskWrite" = "a file could not be written. Check the disk and try again.";

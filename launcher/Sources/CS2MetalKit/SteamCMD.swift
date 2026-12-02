@@ -203,6 +203,11 @@ public enum SteamCMDFailure {
         if m.contains("disk") && (m.contains("space") || m.contains("full")) || m.contains("0x202") {
             return L("steamcmd.diskFull")
         }
+        // Steam refused the anonymous account the code a manifest is fetched
+        // with: it grants it for the public build's manifests, and an update
+        // asks for the installed build's too when they are no longer cached
+        // (issue #7). The log calls this "No connection".
+        if m.contains("manifest request code") && m.contains("access denied") { return L("steamcmd.manifestDenied", message) }
         // Signed in, but the manifest could not be fetched from the content
         // servers: Steam for macOS working says nothing about steamcmd's own
         // connections, so a per-app firewall is the first suspect (issue #7).

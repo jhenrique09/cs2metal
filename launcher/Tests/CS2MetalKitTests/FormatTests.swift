@@ -166,6 +166,9 @@ struct SteamCMDTests {
         #expect(SteamCMDFailure.explain(manifest).contains("firewall"))
         #expect(SteamCMDFailure.explain(manifest).contains(manifest))
         #expect(SteamCMDFailure.explain("Error! App '730' state is 0x602 after update job.").contains("could not be reached"))
+        let denied = manifest + " Content servers: Got 32 download sources and 0 caching proxies via ContentServerDirectoryService::BYieldingGetServersForSteamPipe (CellID 5 / Launcher 3) | CDepotDownloadMgr::BYldRequestDepotManifest(App: 730, Depot: 2347770, Manifest: 5924479096069937098, branch: ): Failed to get manifest request code, 'Access Denied'"
+        #expect(SteamCMDFailure.explain(denied).contains("Your network is fine"))
+        #expect(!SteamCMDFailure.explain(denied).contains("firewall"))
     }
 }
 
