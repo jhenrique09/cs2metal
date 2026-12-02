@@ -56,6 +56,10 @@ pub(crate) fn enabled() -> bool {
 pub(crate) struct Owned {
     chunks: Vec<Box<[u64]>>,
     info: u64,
+    /// The objects the description names by handle: its shader modules, its
+    /// layout, and its render pass. A worker needs them alive until the
+    /// pipeline is made ([`hold`]).
+    names: Vec<u64>,
 }
 
 // SAFETY: the copy is plain memory owned by the value; nothing else refers to it.
@@ -192,6 +196,7 @@ pub(crate) unsafe fn copy(info: u64) -> Option<Owned> {
     let mut owned = Owned {
         chunks: Vec::new(),
         info: 0,
+        names: Vec::new(),
     };
     // SAFETY: the caller's promise; every pointer below is one the structure
     // holds, of the type and length Vulkan says, and every write is into the
@@ -227,6 +232,10 @@ pub(crate) unsafe fn copy(info: u64) -> Option<Owned> {
             let stage = stages + i * 48;
             if read::<u32>(stage, 0) != s_type::SHADER_STAGE || read::<u64>(stage, 8) != 0 {
                 return None;
+            }
+            let module = read::<u64>(stage, 24);
+            if module != 0 {
+                owned.names.push(module);
             }
             let name = owned.string(read::<u64>(stage, 32));
             write(stage, 32, name);
@@ -313,9 +322,112 @@ pub(crate) unsafe fn copy(info: u64) -> Option<Owned> {
         if read::<u64>(top, 128) != 0 {
             return None;
         }
+        // The layout and the render pass.
+        for offset in [104, 112] {
+            let handle = read::<u64>(top, offset);
+            if handle != 0 {
+                owned.names.push(handle);
+            }
+        }
     }
     Some(owned)
 }
+
+// --- Objects a queued pipeline names --------------------------------------------
+
+/// Vulkan lets the game destroy a pipeline's shader modules, layout, and
+/// render pass as soon as `vkCreateGraphicsPipelines` returns. Here it returns
+/// before a worker has made the pipeline, so destroying them then would pull
+/// them from under the worker: MoltenVK reading a freed layout crashed a
+/// worker on 2 December 2026. While a queued pipeline names an object, its
+/// destruction waits, and the last worker to let it go destroys it.
+#[derive(Debug, Default)]
+struct Held {
+    /// Queued pipelines that name the object, once per naming.
+    by: usize,
+    /// The destruction the game asked for meanwhile: the loader's function
+    /// and the device.
+    destroy: Option<(u64, u64)>,
+}
+
+static HELD: Mutex<Option<HashMap<u64, Held>>> = Mutex::new(None);
+/// How many objects are held: destructions look only while any is.
+static HOLDING: AtomicUsize = AtomicUsize::new(0);
+
+/// Holds the objects a pipeline about to be queued names.
+fn hold(names: &[u64]) {
+    if names.is_empty() {
+        return;
+    }
+    let Ok(mut held) = HELD.lock() else { return };
+    let held = held.get_or_insert_with(HashMap::new);
+    for &name in names {
+        held.entry(name).or_default().by += 1;
+    }
+    HOLDING.store(held.len(), Ordering::Release);
+}
+
+/// Lets go of what [`hold`] held, and destroys what the game destroyed
+/// meanwhile and no other queued pipeline still names.
+fn release(names: &[u64]) {
+    if names.is_empty() {
+        return;
+    }
+    let mut due = Vec::new();
+    if let Ok(mut held) = HELD.lock() {
+        let held = held.get_or_insert_with(HashMap::new);
+        for &name in names {
+            let Some(entry) = held.get_mut(&name) else {
+                continue;
+            };
+            entry.by = entry.by.saturating_sub(1);
+            if entry.by == 0 {
+                if let Some((destroy, device)) = held.remove(&name).and_then(|e| e.destroy) {
+                    due.push((destroy, device, name));
+                }
+            }
+        }
+        HOLDING.store(held.len(), Ordering::Release);
+    }
+    // Outside the lock: a driver's destruction may take its own.
+    for (destroy, device, name) in due {
+        destroy_object(destroy, device, name);
+    }
+}
+
+fn destroy_object(destroy: u64, device: u64, object: u64) {
+    if destroy == 0 {
+        return;
+    }
+    // SAFETY: the loader's vkDestroyShaderModule, vkDestroyPipelineLayout, or
+    // vkDestroyRenderPass, which share one signature, for an object the game
+    // asked to destroy; objects are destroyed without the guest's allocation
+    // callbacks, as pipelines are.
+    let destroy: extern "C" fn(u64, u64, u64) = unsafe { std::mem::transmute(destroy as usize) };
+    destroy(device, object, 0);
+}
+
+/// The game's `vkDestroyShaderModule`, `vkDestroyPipelineLayout`, or
+/// `vkDestroyRenderPass` of `object`, with the loader's function `destroy`:
+/// true if a queued pipeline still names it, and its destruction waits.
+pub(crate) fn destroy_named(device: u64, destroy: u64, object: u64) -> bool {
+    if HOLDING.load(Ordering::Acquire) == 0 {
+        return false;
+    }
+    let Ok(mut held) = HELD.lock() else {
+        return false;
+    };
+    match held.as_mut().and_then(|h| h.get_mut(&object)) {
+        Some(entry) if entry.by > 0 => {
+            entry.destroy = Some((destroy, device));
+            DESTROYS_DEFERRED.fetch_add(1, Ordering::Relaxed);
+            true
+        }
+        _ => false,
+    }
+}
+
+static DESTROYS_DEFERRED: AtomicU64 = AtomicU64::new(0);
 
 // --- Workers and stand-ins -------------------------------------------------------
 
@@ -398,6 +510,7 @@ fn run(job: Job) {
     let mut pipeline = 0u64;
     let started = std::time::Instant::now();
     let result = create(job.device, 0, 1, job.info.info(), 0, &mut pipeline);
+    release(&job.info.names);
     drop(job.info);
     let (lock, done) = &*job.slot;
     let Ok(mut slot) = lock.lock() else { return };
@@ -458,6 +571,9 @@ fn forget_stand_in(stand_in: u64) {
 /// could be queued, which the caller then creates as before.
 pub(crate) fn create(device: u64, create: u64, destroy: u64, info: Owned) -> Option<(i32, u64)> {
     let slot = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
+    let queue = workers().lock().ok()?;
+    // Before the worker can start: it lets go when it is done.
+    hold(&info.names);
     let job = Job {
         device,
         create,
@@ -465,7 +581,12 @@ pub(crate) fn create(device: u64, create: u64, destroy: u64, info: Owned) -> Opt
         info,
         slot: Arc::clone(&slot),
     };
-    workers().lock().ok()?.send(job).ok()?;
+    if let Err(mpsc::SendError(job)) = queue.send(job) {
+        drop(queue);
+        release(&job.info.names);
+        return None;
+    }
+    drop(queue);
     let (lock, done) = &*slot;
     let guard = lock.lock().ok()?;
     let wait = if COMPILING.load(Ordering::Acquire) == 0 {
@@ -503,11 +624,13 @@ pub(crate) fn named_object(object_type: u32, handle: u64) -> Option<u64> {
     resolve(handle)
 }
 
-/// Pipelines left to the workers and draws left out so far.
-pub(crate) fn counts() -> (u64, u64) {
+/// Pipelines left to the workers, draws left out, and destructions of objects
+/// that waited for a worker, so far.
+pub(crate) fn counts() -> (u64, u64, u64) {
     (
         DEFERRED.load(Ordering::Relaxed),
         SKIPPED_DRAWS.load(Ordering::Relaxed),
+        DESTROYS_DEFERRED.load(Ordering::Relaxed),
     )
 }
 
@@ -788,5 +911,101 @@ mod tests {
         assert_eq!(resolve(stand_in), Some(0x4242));
         assert!(destroy(0, 0, stand_in), "a made stand-in");
         assert!(!destroy(0, 0, stand_in), "only once");
+    }
+
+    #[test]
+    fn a_copy_names_the_modules_and_the_layout_it_needs_alive() {
+        let game = game_like();
+        // SAFETY: a valid description built above.
+        let owned = unsafe { copy(game.top.as_ptr() as u64) }.expect("copied");
+        assert_eq!(owned.names, [0x1000, 0x1001, 0xabcd]);
+    }
+
+    /// Destructions the tests' stand-in for a loader function made.
+    static DESTROYED: Mutex<Vec<(u64, u64)>> = Mutex::new(Vec::new());
+
+    extern "C" fn record_destroy(device: u64, object: u64, _allocator: u64) {
+        DESTROYED.lock().expect("lock").push((device, object));
+    }
+
+    fn destroyed(object: u64) -> usize {
+        let all = DESTROYED.lock().expect("lock");
+        all.iter().filter(|(_, o)| *o == object).count()
+    }
+
+    #[test]
+    fn an_object_a_queued_pipeline_names_is_destroyed_by_its_last_worker() {
+        let f = record_destroy as *const () as u64;
+        let (module, layout, other) = (0x5_0001, 0x5_0002, 0x5_0003);
+        // Two queued pipelines share the layout; one names the module.
+        hold(&[module, layout]);
+        hold(&[layout]);
+        assert!(destroy_named(7, f, module), "named by a queued pipeline");
+        assert!(destroy_named(7, f, layout));
+        assert!(!destroy_named(7, f, other), "named by none");
+        assert_eq!(destroyed(module), 0, "not under a worker");
+
+        release(&[module, layout]);
+        assert_eq!(destroyed(module), 1, "its last worker destroyed it");
+        assert_eq!(destroyed(layout), 0, "another worker still needs it");
+        release(&[layout]);
+        assert_eq!(destroyed(layout), 1);
+        assert!(
+            DESTROYED.lock().expect("lock").contains(&(7, layout)),
+            "on the game's device"
+        );
+
+        // Let go, an object is the game's again: destroyed when it asks.
+        assert!(!destroy_named(7, f, layout));
+        hold(&[other]);
+        release(&[other]);
+        assert_eq!(destroyed(other), 0, "never asked for");
+    }
+
+    /// The test's vkCreateGraphicsPipelines: waits for the gate, and reports
+    /// whether the layout it was given was still alive when it was used.
+    static GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static LAYOUT_ALIVE_WHEN_USED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    const SLOW_LAYOUT: u64 = 0x6_0abc;
+
+    extern "C" fn slow_create(_: u64, _: u64, _: u32, _: u64, _: u64, out: *mut u64) -> i32 {
+        while !GATE.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        LAYOUT_ALIVE_WHEN_USED.store(destroyed(SLOW_LAYOUT) == 0, Ordering::Release);
+        // SAFETY: the worker's own handle.
+        unsafe { *out = 0x6_7777 };
+        VK_SUCCESS
+    }
+
+    #[test]
+    fn a_layout_destroyed_while_its_pipeline_compiles_outlives_the_compile() {
+        let mut game = game_like();
+        put(&mut game.top, 104, SLOW_LAYOUT);
+        // SAFETY: a valid description built above.
+        let owned = unsafe { copy(game.top.as_ptr() as u64) }.expect("copied");
+        let f = record_destroy as *const () as u64;
+        let (status, stand_in) =
+            create(9, slow_create as *const () as u64, f, owned).expect("queued");
+        assert_eq!(status, VK_SUCCESS);
+        // The game is done with the call: Vulkan lets it destroy the layout.
+        assert!(destroy_named(9, f, SLOW_LAYOUT), "the destruction waits");
+        drop(game);
+        GATE.store(true, Ordering::Release);
+        let start = std::time::Instant::now();
+        while destroyed(SLOW_LAYOUT) == 0 {
+            assert!(start.elapsed() < Duration::from_secs(10), "never destroyed");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(LAYOUT_ALIVE_WHEN_USED.load(Ordering::Acquire));
+        assert_eq!(destroyed(SLOW_LAYOUT), 1, "once");
+        // The stand-in's pipeline, made by now or soon.
+        while resolve(stand_in).is_none() {
+            assert!(start.elapsed() < Duration::from_secs(10), "never made");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(resolve(stand_in), Some(0x6_7777));
+        assert!(destroy(9, f, stand_in));
     }
 }

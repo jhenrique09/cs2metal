@@ -60,6 +60,16 @@ policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) for this one case.
 6. **No stand-in reaches the driver.** Besides binds and destroys, the debug
    names and tags a game may give a pipeline are translated, or dropped while
    it compiles.
+7. **What a queued pipeline names outlives its worker.** Vulkan lets a game
+   destroy a pipeline's shader modules, layout, and render pass once
+   `vkCreateGraphicsPipelines` returns, and here it returns before a worker
+   has made the pipeline. While a queued pipeline names one of them, the
+   game's `vkDestroyShaderModule`, `vkDestroyPipelineLayout`, or
+   `vkDestroyRenderPass` waits, and the last worker that names it destroys it.
+   Added on 2 December 2026, after a worker crashed in MoltenVK reading a
+   pipeline layout the game had destroyed (`MVKPipelineLayout::populateBindOperations`
+   on a freed object, in an offline match on an M4 Pro). The log's pipeline
+   summary counts the destructions that waited.
 
 ## Consequences
 

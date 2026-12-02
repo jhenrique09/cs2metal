@@ -136,6 +136,15 @@ fn wrapper(name: &[u8]) -> Option<u64> {
         b"vkCreateGraphicsPipelines" => create_graphics_pipelines as *const (),
         b"vkCreateComputePipelines" => create_compute_pipelines as *const (),
         b"vkDestroyPipeline" if crate::async_pipelines::enabled() => destroy_pipeline as *const (),
+        b"vkDestroyShaderModule" if crate::async_pipelines::enabled() => {
+            destroy_shader_module as *const ()
+        }
+        b"vkDestroyPipelineLayout" if crate::async_pipelines::enabled() => {
+            destroy_pipeline_layout as *const ()
+        }
+        b"vkDestroyRenderPass" if crate::async_pipelines::enabled() => {
+            destroy_render_pass as *const ()
+        }
         b"vkCmdBindPipeline" if crate::async_pipelines::enabled() => bind_pipeline as *const (),
         b"vkSetDebugUtilsObjectNameEXT" if crate::async_pipelines::enabled() => {
             set_debug_utils_object_name as *const ()
@@ -1276,6 +1285,31 @@ extern "C" fn destroy_pipeline(device: u64, pipeline: u64, _allocator: u64) {
     f(device, pipeline, 0);
 }
 
+/// A destruction of an object a pipeline names: it waits while a worker still
+/// makes a pipeline that names it (`async_pipelines::destroy_named`).
+fn destroy_named(name: &CStr, device: u64, object: u64) {
+    let f = device_function(device, name);
+    if f == 0 || crate::async_pipelines::destroy_named(device, f, object) {
+        return;
+    }
+    // SAFETY: the loader's function of that name. The guest's allocation
+    // callbacks are guest code and stay behind, as for vkDestroyPipeline.
+    let f: extern "C" fn(u64, u64, u64) = unsafe { std::mem::transmute(f as usize) };
+    f(device, object, 0);
+}
+
+extern "C" fn destroy_shader_module(device: u64, module: u64, _allocator: u64) {
+    destroy_named(c"vkDestroyShaderModule", device, module);
+}
+
+extern "C" fn destroy_pipeline_layout(device: u64, layout: u64, _allocator: u64) {
+    destroy_named(c"vkDestroyPipelineLayout", device, layout);
+}
+
+extern "C" fn destroy_render_pass(device: u64, pass: u64, _allocator: u64) {
+    destroy_named(c"vkDestroyRenderPass", device, pass);
+}
+
 static BIND_PIPELINE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DRAW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DRAW_INDEXED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -2156,5 +2190,16 @@ mod tests {
             assert!(wrapper(name.as_bytes()).is_some(), "{name}");
         }
         assert!(wrapper(b"vkQueueSubmit").is_none());
+        if crate::async_pipelines::enabled() {
+            // What a deferred pipeline names may not vanish under its worker.
+            for name in [
+                "vkDestroyPipeline",
+                "vkDestroyShaderModule",
+                "vkDestroyPipelineLayout",
+                "vkDestroyRenderPass",
+            ] {
+                assert!(wrapper(name.as_bytes()).is_some(), "{name}");
+            }
+        }
     }
 }
