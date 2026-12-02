@@ -231,12 +231,16 @@ public:
 void hostcall(void *) {
     Thread *t = t_thread;
     auto &S = t->fex->CurrentFrame->State;
-    __uint128_t lo[16], hi[16];
-    g_ctx->ReconstructXMMRegisters(t->fex, lo, hi);
+    // The handler reads and writes the guest's xmm registers where FEXCore
+    // keeps them: without SVE256, which no Apple processor has, their low
+    // halves are sixteen 128-bit words in a row and the high halves live
+    // apart, untouched. Copying all thirty-two out and back cost more on the
+    // render thread than the call it wrapped.
+    static_assert(sizeof(S.xmm.sse.data) == 16 * sizeof(__uint128_t));
+    static_assert(offsetof(FEXCore::Core::CPUState, xmm) % alignof(__uint128_t) == 0);
     t->in_host.store(true, std::memory_order_relaxed);
-    g_hostcall(S.gregs[REG_R11], S.gregs, lo);
+    g_hostcall(S.gregs[REG_R11], S.gregs, reinterpret_cast<__uint128_t *>(S.xmm.sse.data));
     t->in_host.store(false, std::memory_order_relaxed);
-    g_ctx->SetXMMRegistersFromState(t->fex, lo, hi);
 }
 
 class Thunks final : public FEXCore::ThunkHandler {
