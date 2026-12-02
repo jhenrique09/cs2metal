@@ -36,6 +36,9 @@ public enum ProcessRunner {
         process.standardError = pipe
         let collector = LineCollector(keep: keep, line: line)
 
+        // A cancellation may arrive before Process.run has published a running child.
+        // Serialize that handoff so either launch observes cancellation or cancel sees the child.
+        let launchLock = NSLock()
         let result = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Result, Error>) in
                 let reader = pipe.fileHandleForReading
@@ -50,7 +53,10 @@ public enum ProcessRunner {
                     continuation.resume(returning: Result(status: finished.terminationStatus, output: collector.text))
                 }
                 do {
-                    try process.run()
+                    try launchLock.withLock {
+                        try Task.checkCancellation()
+                        try process.run()
+                    }
                 } catch {
                     process.terminationHandler = nil
                     reader.readabilityHandler = nil
@@ -58,7 +64,7 @@ public enum ProcessRunner {
                 }
             }
         } onCancel: {
-            guard process.isRunning else { return }
+            guard launchLock.withLock({ process.isRunning }) else { return }
             process.terminate()
             let pid = process.processIdentifier
             DispatchQueue.global().asyncAfter(deadline: .now() + grace) {
