@@ -13,6 +13,7 @@ import Foundation
 ///       data/shims/                  the guest shims, generated before each start
 ///       data/first-launch            marks that the video preset was applied
 ///       data/launcher/               the app's own files (the shortcut icon)
+///       data/depot-manifests/        a copy of the installed build's depot manifests
 ///       logs/                        one log per start, and the game's console logs
 public struct Layout: Sendable, Equatable {
     public let home: URL
@@ -41,13 +42,16 @@ public struct Layout: Sendable, Equatable {
     public var shims: URL { data.appendingPathComponent("shims", isDirectory: true) }
     public var firstLaunch: URL { data.appendingPathComponent("first-launch") }
     public var launcherFiles: URL { data.appendingPathComponent("launcher", isDirectory: true) }
+    /// The app's copy of the installed build's depot manifests
+    /// (docs/DEPOT_MANIFESTS_DECISION.md).
+    public var depotManifests: URL { data.appendingPathComponent("depot-manifests", isDirectory: true) }
     /// The record of the game's pipelines (docs/SHADER_CACHE_DECISION.md).
     public var pipelines: URL { data.appendingPathComponent("pipelines", isDirectory: true) }
 
     /// The game's program, an x86-64 Linux executable.
     public var gameProgram: URL { game.appendingPathComponent("game/bin/linuxsteamrt64/cs2") }
     public var gameSDL: URL { game.appendingPathComponent("game/bin/linuxsteamrt64/libSDL3.so.0") }
-    public var appManifest: URL { game.appendingPathComponent("steamapps/appmanifest_\(SteamApp.id).acf") }
+    public var appManifest: URL { SteamCMD.appManifest(in: game) }
     /// The game's own 512-pixel icon, converted on this Mac for the shortcut.
     public var gameIconBitmap: URL { game.appendingPathComponent("game/csgo/resource/game-icon.bmp") }
     /// The engine starts its console log again at every start.
@@ -80,6 +84,9 @@ public struct SteamPaths: Sendable {
     public var connectionLog: URL { root.appendingPathComponent("logs/connection_log.txt") }
     /// Where Steam, and steamcmd too on macOS, says what its downloads did.
     public var contentLog: URL { root.appendingPathComponent("logs/content_log.txt") }
+    /// Where Steam, and steamcmd too on macOS, keeps the depot manifests it
+    /// has downloaded.
+    public var depotCache: URL { root.appendingPathComponent("depotcache", isDirectory: true) }
 }
 
 /// The files the app carries, laid out by tools/package-app.sh.

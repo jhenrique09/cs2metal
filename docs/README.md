@@ -51,6 +51,7 @@ These describe the project as it is and change with it.
 | [The Vulkan driver is MoltenVK built from a pinned commit](MOLTENVK_BUILD_DECISION.md) | Accepted, 30 November 2026: the SDK's MoltenVK 1.4.2 draws the game without the colour of its textures; `tools/moltenvk-build.sh` builds commit `5189f8de` for `build.sh` and the app. |
 | [Give a texture ShaderWrite only when it is first bound as storage](SHADER_WRITE_DEFERRAL_DECISION.md) | Accepted, 1 December 2026: a patch of the pinned MoltenVK keeps Apple's lossless compression on the storage-usage targets the game never writes so, 7% of a frame's GPU time; `MVK_CONFIG_DEFER_SHADER_WRITE=0` turns it off. |
 | [The app carries the game's icon](GAME_ICON_DECISION.md) | Accepted, 29 November 2026: `launcher/artwork/game-icon.png`, the one game file tracked. |
+| [The app keeps a copy of the installed build's depot manifests](DEPOT_MANIFESTS_DECISION.md) | Accepted, 2 December 2026: copied out of Steam's `depotcache` after each job and put back before the next, so a cleaned cache does not block updates (issue #7). |
 
 ## Research and dated records
 

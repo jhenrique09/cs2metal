@@ -128,7 +128,7 @@ both sides use the same C++ ABI. (INFERRED from the public headers; verified by 
 | --- | --- |
 | Run the game's own, unmodified `libsteam_api.so` | Fabricate any answer about identity, licences, or sessions |
 | Call Valve's own `steamclient.dylib` from the owner's installation | Read, store, or forward credentials, tokens, or session files |
-| Declare app 730 the way Steam's launcher and Valve's documentation do | Modify, copy, or redistribute any Steam file, with one bounded exception: the owner may have the shortcut added to Steam's list of non-Steam games ([decision](STEAM_SHORTCUT_DECISION.md)) |
+| Declare app 730 the way Steam's launcher and Valve's documentation do | Modify, copy, or redistribute any Steam file, with two bounded exceptions: the owner may have the shortcut added to Steam's list of non-Steam games ([decision](STEAM_SHORTCUT_DECISION.md)), and the app keeps a copy of the installed build's depot manifests and puts missing ones back into Steam's `depotcache` ([decision](DEPOT_MANIFESTS_DECISION.md)) |
 | Report "Steam is not running" or a refused app truthfully and stop | Script or automate the Steam client or its sign-in. The launcher, `run.sh`, opens the Steam application when it is not running, as its icon would, and waits; it does nothing inside it |
 | Launch with `-insecure` in every automated boot and with `run.sh -offline`, keeping the game off VAC-secured servers; the launcher's default is online since 27 November 2026 ([decision](ONLINE_DEFAULT_DECISION.md)) | Touch Valve Anti-Cheat in any way |
 

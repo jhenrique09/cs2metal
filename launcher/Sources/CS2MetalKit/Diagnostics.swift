@@ -61,6 +61,14 @@ public enum Diagnostics {
         if let logs, let summary = HostTools.lastPipelineSummary(inLog: layout.logs.appendingPathComponent(logs)) {
             add("Its pipelines", summary)
         }
+        // An update needs the installed build's manifests (issue #7).
+        let wanted = DepotManifests.installed(appManifest: layout.appManifest)
+        if !wanted.isEmpty {
+            let fm = FileManager.default
+            let cached = wanted.filter { fm.fileExists(atPath: steam.depotCache.appendingPathComponent($0).path) }.count
+            let kept = wanted.filter { fm.fileExists(atPath: layout.depotManifests.appendingPathComponent($0).path) }.count
+            add("Depot manifests", "\(wanted.count) installed: \(cached) in Steam's depotcache, \(kept) in the app's copy")
+        }
         // What steamcmd and Steam last did with the game: why an update stopped.
         let contentText = SteamContentLog.tail(of: steam.contentLog)
         let content = contentText.map { SteamContentLog.entries(in: $0) } ?? []

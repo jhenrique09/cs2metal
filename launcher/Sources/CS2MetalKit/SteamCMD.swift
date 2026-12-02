@@ -63,12 +63,16 @@ public struct SteamCMD: Sendable {
     /// Steam's content log (SteamPaths.contentLog), where steamcmd says why an
     /// update job ended; a failure quotes it.
     public let contentLog: URL?
+    /// The installed build's manifests, put back into Steam's depotcache
+    /// before a job and copied out after one that ended well.
+    public let manifests: DepotManifests?
 
     public static let archive = URL(string: "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_osx.tar.gz")!
 
-    public init(directory: URL, contentLog: URL? = nil) {
+    public init(directory: URL, contentLog: URL? = nil, manifests: DepotManifests? = nil) {
         self.directory = directory
         self.contentLog = contentLog
+        self.manifests = manifests
     }
 
     public var script: URL { directory.appendingPathComponent("steamcmd.sh") }
@@ -98,6 +102,8 @@ public struct SteamCMD: Sendable {
     public func installGame(into game: URL, login: String = "anonymous",
                             event: @escaping @Sendable (SteamCMDEvent) -> Void) async throws {
         try FileManager.default.createDirectory(at: game, withIntermediateDirectories: true)
+        let appManifest = Self.appManifest(in: game)
+        manifests?.restore(appManifest: appManifest)
         let started = Date()
         let failures = FailureBox()
         let result = try await run([
@@ -113,6 +119,12 @@ public struct SteamCMD: Sendable {
         guard result.status == 0 else {
             throw SetupError.steamcmd(withReason("steamcmd exited with status \(result.status)", since: started))
         }
+        manifests?.keep(appManifest: appManifest)
+    }
+
+    /// steamcmd's record of the app installed in `game`.
+    static func appManifest(in game: URL) -> URL {
+        game.appendingPathComponent("steamapps/appmanifest_\(SteamApp.id).acf")
     }
 
     /// The message with what Steam's content log says of this job, if it says

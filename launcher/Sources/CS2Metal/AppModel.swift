@@ -138,7 +138,10 @@ final class AppModel {
 
     var layout: Layout { Layout(home: prefs.home) }
     var steam: SteamClient { SteamClient(paths: steamPaths) }
-    var steamcmd: SteamCMD { SteamCMD(directory: layout.steamcmd, contentLog: steamPaths.contentLog) }
+    var steamcmd: SteamCMD {
+        SteamCMD(directory: layout.steamcmd, contentLog: steamPaths.contentLog, manifests: depotManifests)
+    }
+    var depotManifests: DepotManifests { DepotManifests(depotCache: steamPaths.depotCache, store: layout.depotManifests) }
     var host: HostTools { HostTools(bundle: bundle, layout: layout, steam: steamPaths) }
     var playsOnline: Bool { prefs.online }
     var isBusy: Bool { activity != nil || session != nil }
@@ -173,6 +176,9 @@ final class AppModel {
 
     func refreshInstallation() {
         installation = Installation(layout: layout)
+        // A game installed before the app kept manifests gets its copy now,
+        // while Steam's depotcache still holds them.
+        if installation.game { depotManifests.keep(appManifest: layout.appManifest) }
     }
 
     func setLanguage(_ language: AppLanguage) {
