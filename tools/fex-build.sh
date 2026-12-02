@@ -44,10 +44,18 @@ if [ ! -d "$dir/FEX/.git" ]; then
     done
 fi
 
+# FEX looks for fmt, xxhash, and its other External libraries on the system
+# before it builds its own. With Homebrew's fmt 12 and xxhash installed it takes
+# those: the frontend is then compiled against FEX's fmt headers but linked
+# against another fmt, and the host needs Homebrew's dylibs at run time, which
+# a player's Mac does not have. Each is turned off, so the submodules are used.
 if [ ! -f "$dir/build/CMakeCache.txt" ]; then
     cmake -S "$dir/FEX" -B "$dir/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DTUNE_CPU=apple-m1 -DENABLE_LTO=OFF \
         -DBUILD_FEXCONFIG=OFF -DENABLE_JEMALLOC_GLIBC_ALLOC=OFF -DENABLE_FEX_ALLOCATOR=OFF \
         -DENABLE_OFFLINE_TELEMETRY=OFF -DBUILD_TESTING=OFF -DENABLE_CCACHE=OFF -DBUILD_THUNKS=OFF \
+        -DCMAKE_DISABLE_FIND_PACKAGE_fmt=ON -DCMAKE_DISABLE_FIND_PACKAGE_xxhash=ON \
+        -DCMAKE_DISABLE_FIND_PACKAGE_unordered_dense=ON -DCMAKE_DISABLE_FIND_PACKAGE_range-v3=ON \
+        -DCMAKE_DISABLE_FIND_PACKAGE_Zydis=ON -DCMAKE_DISABLE_FIND_PACKAGE_Zycore=ON \
         -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ > /dev/null
 fi
 # Every library crates/cs2metal-fex/build.rs links: FEXCore takes FEXCore_Base
