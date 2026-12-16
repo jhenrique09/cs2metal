@@ -43,13 +43,11 @@ public enum ProcessRunner {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Result, Error>) in
                 let reader = pipe.fileHandleForReading
                 reader.readabilityHandler = { handle in
-                    let data = handle.availableData
-                    if data.isEmpty { handle.readabilityHandler = nil } else { collector.feed(data) }
+                    if !collector.take({ handle.availableData }) { handle.readabilityHandler = nil }
                 }
                 process.terminationHandler = { finished in
                     reader.readabilityHandler = nil
-                    if let rest = try? reader.readToEnd() { collector.feed(rest) }
-                    collector.finish()
+                    collector.finish { (try? reader.readToEnd()) ?? Data() }
                     continuation.resume(returning: Result(status: finished.terminationStatus, output: collector.text))
                 }
                 do {
@@ -89,6 +87,10 @@ public enum ProcessRunner {
 
 /// Splits bytes into lines and keeps the tail of the text.
 final class LineCollector: @unchecked Sendable {
+    /// Held from a read until what it read is fed. Without it, a program's end
+    /// could be reported while the reader's queue held its last output, read
+    /// but not yet fed: an error message was lost so.
+    private let reading = NSLock()
     private let lock = NSLock()
     private var pending = Data()
     private var tail = ""
@@ -100,7 +102,24 @@ final class LineCollector: @unchecked Sendable {
         self.line = line
     }
 
-    func feed(_ data: Data) {
+    /// Feeds what `read` returns: false at the end, when that is nothing.
+    func take(_ read: () -> Data) -> Bool {
+        reading.lock()
+        defer { reading.unlock() }
+        let data = read()
+        if data.isEmpty { return false }
+        feed(data)
+        return true
+    }
+
+    /// Feeds what is left, after any read already under way, and ends the last
+    /// line.
+    func finish(_ rest: () -> Data) {
+        _ = take(rest)
+        endLine()
+    }
+
+    private func feed(_ data: Data) {
         lock.lock()
         pending.append(data)
         var lines: [String] = []
@@ -114,7 +133,7 @@ final class LineCollector: @unchecked Sendable {
         for text in lines { line?(text) }
     }
 
-    func finish() {
+    private func endLine() {
         lock.lock()
         let text = String(decoding: pending, as: UTF8.self)
         pending.removeAll()

@@ -28,4 +28,28 @@ struct ProcessRunnerTests {
         #expect(result.status == 3)
         #expect(result.output.contains("one"))
     }
+
+    @Test func theEndWaitsForOutputReadButNotYetFed() throws {
+        let collector = LineCollector(keep: 1000, line: nil)
+        let started = DispatchSemaphore(value: 0)
+        let reader = Thread {
+            _ = collector.take {
+                started.signal()
+                Thread.sleep(forTimeInterval: 0.2)
+                return Data("no device\n".utf8)
+            }
+        }
+        reader.start()
+        started.wait()
+        collector.finish { Data() }
+        #expect(collector.text == "no device\n")
+    }
+
+    @Test func aLastLineWithoutItsEndIsKept() {
+        let collector = LineCollector(keep: 1000, line: nil)
+        #expect(collector.take { Data("one\ntw".utf8) })
+        #expect(!collector.take { Data() })
+        collector.finish { Data("o".utf8) }
+        #expect(collector.text == "one\ntwo\n")
+    }
 }
