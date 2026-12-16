@@ -56,6 +56,18 @@ fail() {
     exit 1
 }
 
+# Runs a command and keeps what it writes to itself unless it fails: then the
+# command, its status, and its output go to standard error, and the status is
+# returned.
+quietly() {
+    local output status=0
+    output="$("$@" 2>&1)" || status=$?
+    [ "$status" -ne 0 ] || return 0
+    printf 'cs2metal: failed with status %s: %s\n' "$status" "$*" >&2
+    [ -z "$output" ] || printf '%s\n' "$output" >&2
+    return "$status"
+}
+
 steam_running() { pgrep -f "Steam.AppBundle/Steam/Contents/MacOS/steam_osx" > /dev/null; }
 # A game is a host running `run`: other uses of the program (`exec`, `baseline`,
 # `inspect`) are not, and a stuck one of those must not keep the game from starting.

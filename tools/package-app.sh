@@ -257,12 +257,12 @@ trap 'rm -rf "$stage"' EXIT
 ditto "$app" "$stage/CS2 Metal.app"
 ln -s /Applications "$stage/Applications"
 mkdir "$stage/.background"
-tiffutil -cathidpicheck "$dist/artwork/dmg-background.png" "$dist/artwork/dmg-background@2x.png" \
-    -out "$stage/.background/background.tiff" 2> /dev/null
+quietly tiffutil -cathidpicheck "$dist/artwork/dmg-background.png" "$dist/artwork/dmg-background@2x.png" \
+    -out "$stage/.background/background.tiff"
 rw="$stage.rw.dmg"
-hdiutil create -quiet -volname "CS2 Metal" -srcfolder "$stage" -fs HFS+ -format UDRW -ov "$rw"
+quietly hdiutil create -volname "CS2 Metal" -srcfolder "$stage" -fs HFS+ -format UDRW -ov "$rw"
 mount="$(mktemp -d)"
-hdiutil attach -quiet -nobrowse -noverify -mountpoint "$mount" "$rw"
+quietly hdiutil attach -nobrowse -noverify -mountpoint "$mount" "$rw"
 # The window's layout is Finder's to write; where Finder cannot be asked (a
 # session without a desktop), the disk image works without it.
 osascript > /dev/null 2>&1 << APPLESCRIPT || say "Finder did not lay out the window; the disk image works without it"
@@ -288,8 +288,8 @@ end tell
 APPLESCRIPT
 chflags hidden "$mount/.background" 2> /dev/null || true
 sync
-hdiutil detach -quiet "$mount" || hdiutil detach -quiet -force "$mount"
-hdiutil convert -quiet "$rw" -format ULMO -o "$dmg"
+quietly hdiutil detach "$mount" || quietly hdiutil detach -force "$mount"
+quietly hdiutil convert "$rw" -format ULMO -o "$dmg"
 rm -f "$rw"
 if [ "$identity" != "-" ]; then
     codesign --force --sign "$identity" --timestamp "$dmg"
