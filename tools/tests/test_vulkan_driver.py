@@ -91,6 +91,13 @@ class BuildTests(unittest.TestCase):
         patch = (PATCHES / "shader-write-on-first-storage-use.patch").read_text()
         self.assertIn("+++ b/MoltenVK/MoltenVK/GPUObjects/MVKImage.mm", patch)
         self.assertIn("+\t\tmvkDisableFlags(mtlUsage, MTLTextureUsageShaderWrite);", patch)
+        # Render targets only: a weapon's finish, painted once through storage
+        # into a texture that is none, flashed black when it was deferred too
+        # (docs/SKIN_FLICKER_MEASUREMENT_2026-12-15.md).
+        self.assertIn(
+            "+\t\t\t\t\t\t\tmvkIsAnyFlagEnabled(getCombinedUsage(), VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && _mipLevels == 1 &&",
+            patch,
+        )
         # The descriptor write that binds an image as storage gives it ShaderWrite first.
         self.assertIn("+++ b/MoltenVK/MoltenVK/GPUObjects/MVKDescriptorSet.mm", patch)
         self.assertIn("view->getImage()->ensureShaderWrite();", patch)

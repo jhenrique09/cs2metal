@@ -7,6 +7,10 @@ to test, under the owner's instruction to implement each idea that shows a
 measured effect. It adds a patch to the pinned MoltenVK
 ([build decision](MOLTENVK_BUILD_DECISION.md), point 6).
 
+Narrowed on 15 December 2026 to colour attachments of one level, after it made
+weapon finishes flash black
+([measurement](SKIN_FLICKER_MEASUREMENT_2026-12-15.md)).
+
 ## Context
 
 - **Apple's GPUs compress render targets without loss, and ShaderWrite turns
@@ -26,9 +30,12 @@ measured effect. It adds a patch to the pinned MoltenVK
 ## Decision
 
 1. `tools/moltenvk/shader-write-on-first-storage-use.patch` makes an image
-   with the storage usage without ShaderWrite when it has one sample, optimal
-   tiling, one plane, no aliasing and no atomics, and a texture of its own
-   rather than one placed in a heap.
+   with the storage usage without ShaderWrite when it is also a colour
+   attachment and has one level, one sample, optimal tiling, one plane, no
+   aliasing and no atomics, and a texture of its own rather than one placed in a
+   heap. Only render targets gain from the compression. Until 15 December 2026
+   the first two conditions were missing, and the textures the game paints
+   weapon finishes into, once and through storage, were deferred too.
 2. A descriptor write that binds such an image as a storage image first waits
    for the device to be idle, copies the texture into one with ShaderWrite, and
    puts that in its place; image views follow the new texture, as they already
@@ -44,9 +51,12 @@ measured effect. It adds a patch to the pinned MoltenVK
 - The first storage binding of each such image stops the game until the GPU
   is idle and the copy is done: three times a session, as the map loads.
 - A descriptor the game wrote before that binding reads the texture as it was
-  at the copy, until the game writes it again. The game updates hundreds of
-  descriptor sets a second from templates and resets its descriptor pools, so
-  that is a frame or so. (INFERRED)
+  at the copy, until the game writes it again. This was expected to last a
+  frame or so; it lasts as long as the game uses the descriptor set, which for a
+  weapon's finish was as long as the weapon was drawn. (CONFIRMED,
+  [measurement](SKIN_FLICKER_MEASUREMENT_2026-12-15.md)) It still holds for the
+  three targets deferred and then bound as the map loads, where no fault was
+  seen.
 - Each image so moved keeps a second texture for its life: three in a
   session, about 8 MB.
 - Writing to a storage image through a descriptor the game wrote before the

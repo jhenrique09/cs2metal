@@ -7,8 +7,12 @@ most of its full-screen targets the storage usage and binds one of them as a
 storage image, and with the others compressed a frame takes 7% less GPU time
 (docs/LOSSLESS_COMPRESSION_MEASUREMENT_2026-12-01.md).
 
-Only an image of one sample, optimal tiling, one plane, no aliasing, no
-atomics, and a texture of its own (not placed in a heap) is so made. At the
+Only a colour attachment of one level and one sample, optimal tiling, one
+plane, no aliasing, no atomics, and a texture of its own (not placed in a heap)
+is so made. The compression is of use to render targets only, and Counter-Strike
+2 paints each weapon finish once, through storage, into a texture that is none:
+with those deferred too, finishes flashed black
+(docs/SKIN_FLICKER_MEASUREMENT_2026-12-15.md). At the
 first descriptor write that binds it as a storage image, the device is waited
 for, the texture is copied into one with ShaderWrite, and that takes its
 place; the old texture and its views stay alive and resident for descriptors
@@ -182,18 +186,22 @@ index 4579aa2..aaa6511 100644
  #pragma mark Construction
  
  MVKImage::MVKImage(MVKDevice* device, const VkImageCreateInfo* pCreateInfo) : MVKVulkanAPIDeviceObject(device) {
-@@ -1366,6 +1439,18 @@ static MTLRegion getMTLRegion(const ImgRgn& imgRgn) {
+@@ -1366,6 +1439,22 @@ static MTLRegion getMTLRegion(const ImgRgn& imgRgn) {
              memoryBinding->_byteAlignment = std::max(memoryBinding->_byteAlignment, _rowByteAlignment);
          }
      }
 +
 +	// See getMTLTextureUsage(). MVK_CONFIG_DEFER_SHADER_WRITE=0 turns it off.
++	// Only render targets of one level: the compression is theirs alone, and an app that paints
++	// any other texture through storage, once, may sample it for ever through descriptors it
++	// wrote before, which would go on reading the texture that was replaced.
 +	static const bool deferShaderWrite = [] {
 +		const char* setting = getenv("MVK_CONFIG_DEFER_SHADER_WRITE");
 +		return !(setting && strcmp(setting, "0") == 0);
 +	}();
 +	_canDeferShaderWrite = (deferShaderWrite &&
 +							mvkIsAnyFlagEnabled(getCombinedUsage(), VK_IMAGE_USAGE_STORAGE_BIT) &&
++							mvkIsAnyFlagEnabled(getCombinedUsage(), VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) && _mipLevels == 1 &&
 +							_samples == VK_SAMPLE_COUNT_1_BIT && !_isLinear && !_isAliasable &&
 +							!_shouldSupportAtomics && !_isLinearForAtomics && _planes.size() == 1 &&
 +							pCreateInfo->tiling == VK_IMAGE_TILING_OPTIMAL &&
