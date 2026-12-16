@@ -1205,8 +1205,9 @@ fn create_pipelines(
 }
 
 /// Graphics pipelines one at a time through the workers: each the pipeline,
-/// or a stand-in while it compiles; one whose description cannot be copied is
-/// created as before. The first failure is the call's result.
+/// or a stand-in while it compiles; one whose description cannot be copied, or
+/// whose draws may not be left out, is created as before. The first failure is
+/// the call's result.
 fn create_deferred(device: u64, f: u64, cache: u64, count: u32, infos: u64, pipelines: u64) -> i32 {
     let destroy = device_function(device, c"vkDestroyPipeline");
     // SAFETY: the loader's vkCreateGraphicsPipelines.
@@ -1219,6 +1220,7 @@ fn create_deferred(device: u64, f: u64, cache: u64, count: u32, infos: u64, pipe
         let out = pipelines + i * 8;
         // SAFETY: the guest hands `count` valid descriptions.
         let made = unsafe { crate::async_pipelines::copy(info) }
+            .filter(crate::async_pipelines::Owned::may_draw_late)
             .and_then(|owned| crate::async_pipelines::create(device, f, destroy, owned));
         let (status, handle) = match made {
             Some(made) => made,

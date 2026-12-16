@@ -50,7 +50,11 @@ policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) for this one case.
 3. **Only what can be copied whole is deferred.** A description with flags,
    a base pipeline, or a chained structure other than the rendering formats is
    created as before. So is every compute pipeline: compute work feeds later
-   passes, and leaving it out would draw wrong, not late.
+   passes, and leaving it out would draw wrong, not late. So, since 15 December
+   2026, is every graphics pipeline that draws with neither a depth nor a
+   stencil buffer: the game paints textures it keeps with those, a weapon's
+   finish among them, once. A finish whose painting was left out stayed black
+   ([measurement](SKIN_FLICKER_MEASUREMENT_2026-12-15.md)).
 4. **On by default, with a way off.** `CS2METAL_ASYNC_PIPELINES=0` turns it
    off; the app's settings say what it does and offer the same. The Rosetta
    host, whose guest records commands on its own side of the bridge, keeps the
@@ -95,6 +99,10 @@ policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) for this one case.
   pipeline is ever used on this Mac; the owner accepts it for online play at
   their own risk, as online play is. The shader cache's record and replay keep
   it rare: with them, a warm session created 291 pipelines without one.
+- The pipelines without a depth buffer hold the frame that creates them again,
+  the first time each is used on a Mac: with every cache empty,
+  56 in the main menu, 43 of them under 0.1 s and the longest 0.7 s. One cold
+  match had its longest pause in play at 274 ms, against 139 ms before.
 - Pipelines a worker makes are not added to the game's own pipeline cache.
   Metal's cache, which the shader cache's replay fills, holds them instead.
 - Four more threads in the host, idle unless a pipeline compiles.

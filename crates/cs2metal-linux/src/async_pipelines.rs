@@ -14,7 +14,9 @@
 //! Only graphics pipelines are deferred, and only those whose description this
 //! module can copy whole; any other is created as before. Compute pipelines
 //! always are: their work feeds later passes, and leaving it out would draw
-//! wrong rather than late. The Rosetta host, whose guest records commands on
+//! wrong rather than late. So are graphics pipelines that draw without a depth
+//! buffer ([`Owned::may_draw_late`]): the game paints a weapon's finish with
+//! them, once, and a finish whose painting was left out stayed black. The Rosetta host, whose guest records commands on
 //! its own side of the bridge, keeps the old way.
 
 use std::collections::{HashMap, HashSet};
@@ -74,6 +76,20 @@ impl std::fmt::Debug for Owned {
 impl Owned {
     pub(crate) fn info(&self) -> u64 {
         self.info
+    }
+
+    /// Whether the pipeline's draws may be left out while it compiles: only if
+    /// it draws with a depth or a stencil buffer, as what the game draws anew
+    /// each frame does. One without may paint a texture the game keeps, such as
+    /// a weapon's finish or a part of the interface: drawn once, so left out
+    /// for good (docs/SKIN_FLICKER_MEASUREMENT_2026-12-15.md).
+    pub(crate) fn may_draw_late(&self) -> bool {
+        // SAFETY: the copy's own memory: the description, and the rendering
+        // formats, the only structure `copy` lets its chain hold.
+        unsafe {
+            let rendering = read::<u64>(self.info, 8);
+            rendering != 0 && (read::<u32>(rendering, 32) != 0 || read::<u32>(rendering, 36) != 0)
+        }
     }
 
     /// `len` bytes of fresh memory, eight-byte aligned, zeroed.
@@ -856,6 +872,28 @@ mod tests {
             get::<u32>(get::<u64>(get::<u64>(owned.info(), 96), 24), 0),
             3
         );
+    }
+
+    #[test]
+    fn a_pipeline_without_a_depth_buffer_never_draws_late() {
+        let game = game_like();
+        let late = |game: &Game| {
+            // SAFETY: a valid description built above.
+            unsafe { copy(game.top.as_ptr() as u64) }
+                .expect("copied")
+                .may_draw_late()
+        };
+        assert!(late(&game), "the world: a depth buffer");
+        let rendering = get::<u64>(game.top.as_ptr() as u64, 8);
+        // SAFETY: the rendering formats the test owns.
+        unsafe { write(rendering, 32, 0u32) };
+        assert!(!late(&game), "a weapon's finish: colour only");
+        // SAFETY: as above.
+        unsafe { write(rendering, 36, 127u32) };
+        assert!(late(&game), "a stencil buffer alone");
+        let mut game = game_like();
+        put(&mut game.top, 8, 0u64);
+        assert!(!late(&game), "no formats to tell by");
     }
 
     #[test]

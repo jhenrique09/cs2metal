@@ -125,7 +125,7 @@
 "settings.shaders.detail" = "Starts the game offline, with bots, once on each map, about %ld minutes, fires its weapons and throws its grenades, so that the first match on each does not stop to compile shaders. The game runs silent in a small window behind your others, without taking the keyboard or the mouse: you can go on using your Mac. It closes by itself.";
 "settings.shaders.button" = "Record";
 "settings.asyncPipelines" = "Never stop for a new shader";
-"settings.asyncPipelines.detail" = "A shader seen for the first time is compiled in the background instead of freezing the game: what it draws appears a moment late, the first time only. Turned off, the game waits for each new shader, as on other Macs.";
+"settings.asyncPipelines.detail" = "A shader seen for the first time is compiled in the background instead of freezing the game: what it draws appears a moment late, the first time only. The few that paint weapon skins and the interface are still waited for. Turned off, the game waits for each new shader, as on other Macs.";
 "tour.title" = "Recording shaders for every map";
 "tour.loading" = "Loading %@ (%ld of %ld)…";
 "tour.visiting" = "On %@ (%ld of %ld)";
