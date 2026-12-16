@@ -437,6 +437,28 @@ struct Dirs {
     shims: Option<PathBuf>,
 }
 
+/// Where the runtime keeps libthai's dictionary, `thbrk.tri`.
+fn thai_dictionary_dir(runtime: &Path) -> PathBuf {
+    runtime.join("share/libthai")
+}
+
+/// The game's whole environment; nothing is inherited from the host's.
+///
+/// `LIBTHAI_DICTDIR`: libthai looks for its dictionary in `/usr/share/libthai`,
+/// which macOS does not have. Without it `th_brk_new` returns null, and the
+/// game's Pango hands that null to `th_brk_delete`, which reads through it: the
+/// first Thai text on screen, a player's name for one, ended the game.
+fn game_environment(home: &str, user: &str, bin: &Path, runtime: &Path) -> Vec<String> {
+    vec![
+        format!("HOME={home}"),
+        format!("USER={user}"),
+        "PATH=/usr/bin:/bin".to_owned(),
+        "LANG=C.UTF-8".to_owned(),
+        format!("LD_LIBRARY_PATH={}", bin.display()),
+        format!("LIBTHAI_DICTDIR={}", thai_dictionary_dir(runtime).display()),
+    ]
+}
+
 fn run_game(
     game_dir: &Path,
     runtime_dir: &Path,
@@ -462,13 +484,15 @@ fn run_game(
     ];
     let home = std::env::var("HOME").unwrap_or_default();
     let user = std::env::var("USER").unwrap_or_default();
-    let env = vec![
-        format!("HOME={home}"),
-        format!("USER={user}"),
-        "PATH=/usr/bin:/bin".to_owned(),
-        "LANG=C.UTF-8".to_owned(),
-        format!("LD_LIBRARY_PATH={}", bin.display()),
-    ];
+    let env = game_environment(&home, &user, &bin, &runtime);
+    let dictionary = thai_dictionary_dir(&runtime).join("thbrk.tri");
+    if !dictionary.is_file() {
+        eprintln!(
+            "cs2metal: {} is missing; the game will stop at the first Thai text it shows. \
+             Run ./install.sh, or repair the game in the app",
+            dictionary.display()
+        );
+    }
     let installation = absolute(game_dir)?;
     let shims = dirs.shims.as_deref().map(absolute).transpose()?;
     let upper = match dirs.overlay {
@@ -719,4 +743,21 @@ fn summary(elf: &Elf) -> String {
         let _ = writeln!(w, "  {:<24} {}", "RELR words", elf.relocations.relr_words);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_game_is_told_where_the_thai_dictionary_is() {
+        let env = game_environment(
+            "/h",
+            "u",
+            Path::new("/game/bin"),
+            Path::new("/runtime/files"),
+        );
+        assert!(env.contains(&"LIBTHAI_DICTDIR=/runtime/files/share/libthai".to_owned()));
+        assert!(env.contains(&"LD_LIBRARY_PATH=/game/bin".to_owned()));
+    }
 }

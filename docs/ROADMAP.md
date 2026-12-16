@@ -221,7 +221,9 @@ against `libuuid.so.1`. The game's own libraries link against 23 more of the
 runtime's (static `NEEDED` closure, matched by the libraries a client boot on the
 development machine mapped from it). `tools/runtime-libraries.txt` lists all 25,
 about 8 MB extracted; `install.sh` and the app extract exactly those, and treat a
-runtime that lacks any of them as not installed.
+runtime that lacks any of them as not installed. Since 15 December 2026 the same goes
+for libthai's dictionary, `share/libthai/thbrk.tri`, whose absence ended the game at
+the first Thai text.
 
 ### A6. The Vulkan SDK for macOS (owner, S)
 

@@ -7,7 +7,7 @@
 #
 # The fake game needs an SDL library for the shims: the test uses the one of
 # the game installed in ~/cs2-metal, read only, or skips if there is none. The
-# runtime's two libraries are copied from there too, so nothing is downloaded.
+# runtime's files are copied from there too, so nothing is downloaded.
 # It needs Steam for macOS installed (the shims export what its client library
 # exports). Nothing outside the temporary tree is written.
 set -euo pipefail
@@ -29,6 +29,8 @@ grep -v '^#' "$root/tools/runtime-libraries.txt" | while read -r soname; do
         cp -L "$runtime_dir/files/lib/x86_64-linux-gnu/$soname" "$fake/data/sniper/files/lib/x86_64-linux-gnu/"
     fi
 done
+mkdir -p "$fake/data/sniper/files/share/libthai"
+cp "$runtime_dir/files/share/libthai/thbrk.tri" "$fake/data/sniper/files/share/libthai/"
 
 # The fake steamcmd: the lines the app reads, in steamcmd's words.
 cat > "$fake/data/steamcmd/steamcmd.sh" << 'FAKE'

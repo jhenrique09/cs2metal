@@ -25,7 +25,7 @@ Vulkan SDK, and Docker, and they build everything on the player's Mac. The app n
 them: everything that is built is built once, by CI, and carried in the app.
 What the app downloads on the player's Mac is what cannot be shipped: the
 game, steamcmd, and the libraries of the Steam Linux Runtime the game needs
-(`tools/runtime-libraries.txt`), each from
+(`tools/runtime-libraries.txt`, and libthai's dictionary), each from
 Valve's servers. Of Valve's, the app carries only the game's icon
 ([decision](GAME_ICON_DECISION.md)).
 

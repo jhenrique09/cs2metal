@@ -481,6 +481,8 @@ struct SteamRuntimeTests {
             .split(separator: "\n").map(String.init)
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
         #expect(sonames == SteamRuntime.libraries)
+        let script = launcherRoot.deletingLastPathComponent().appendingPathComponent("install.sh")
+        #expect(try String(contentsOf: script, encoding: .utf8).contains("thai_dictionary=\(SteamRuntime.thaiDictionary)\n"))
     }
 
     /// libtier0 links against libuuid: a runtime without it stops the game at
@@ -506,13 +508,21 @@ struct SteamRuntimeTests {
                                                    withDestinationPath: "libuuid.so.1.3.0")
         #expect(runtime.missingLibraries == ["libuuid.so.1"])
         try Data().write(to: libs.appendingPathComponent("libuuid.so.1.3.0"))
+        #expect(runtime.missingLibraries.isEmpty)
+
+        // Nor is one without libthai's dictionary: Thai text ends the game.
+        #expect(!runtime.isInstalled)
+        let dictionary = layout.runtimeFiles.appendingPathComponent(SteamRuntime.thaiDictionary)
+        try FileManager.default.createDirectory(at: dictionary.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: dictionary)
         #expect(runtime.isInstalled)
         #expect(Installation(layout: layout).runtime)
     }
 
     @Test func tarIncludesEachLibraryAndTheFileItsLinkNames() {
         let patterns = SteamRuntime.extractPatterns
-        #expect(patterns.count == SteamRuntime.libraries.count * 2)
+        #expect(patterns.count == (SteamRuntime.libraries.count + 1) * 2)
+        #expect(patterns.contains("*/share/libthai/thbrk.tri"))
         #expect(patterns.contains("*/x86_64-linux-gnu/libuuid.so.1*"))
         #expect(patterns.contains("*/x86_64-linux-gnu/libstdc++.so.6*"))
     }

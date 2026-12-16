@@ -19,8 +19,8 @@
 # 4. The Linux build of the game, with steamcmd, into ~/cs2-metal/data/cs2-linux:
 #    about 60 GB to download, 71 GB on disk.
 # 5. The Steam Linux Runtime 3.0 ("sniper"), 305 MB, of which the libraries the
-#    game needs (tools/runtime-libraries.txt, 8 MB) are kept, into
-#    ~/cs2-metal/data/sniper.
+#    game needs (tools/runtime-libraries.txt, 8 MB) and libthai's dictionary
+#    are kept, into ~/cs2-metal/data/sniper.
 # 6. ./build.sh: the host program, the guest's patched C library, the shims,
 #    and the Vulkan driver, installed to ~/cs2-metal/bin.
 # 7. The integrity baseline: a checksum of every game file, which cs2metal
@@ -138,15 +138,19 @@ while read -r soname; do
     case "$soname" in '' | '#'*) continue ;; esac
     runtime_libraries+=("$soname")
 done < tools/runtime-libraries.txt
-# Prints the libraries the runtime lacks: an installation made before one
-# joined the list is downloaded again.
-missing_runtime_libraries() {
+# libthai's dictionary: without it the game's Pango ends the process on the
+# first Thai text it lays out. The app names the same file (Runtime.swift).
+thai_dictionary=share/libthai/thbrk.tri
+# Prints what the runtime lacks: an installation made before a file joined the
+# list is downloaded again.
+missing_runtime_files() {
     local soname
     for soname in "${runtime_libraries[@]}"; do
         [ -f "$libs/$soname" ] || echo "$soname"
     done
+    [ -f "$runtime_dir/files/$thai_dictionary" ] || echo "$thai_dictionary"
 }
-if [ -z "$(missing_runtime_libraries)" ]; then
+if [ -z "$(missing_runtime_files)" ]; then
     echo "   already in $runtime_dir"
 else
     mkdir -p "$runtime_dir"
@@ -157,15 +161,15 @@ else
         curl -fL --http1.1 --retry 5 --retry-all-errors -C - -O "$base/$archive"
         curl -fsSL --retry 5 -O "$base/SHA256SUMS"
         grep -F "$archive" SHA256SUMS | shasum -a 256 -c -
-        patterns=()
+        patterns=(--include "*/$thai_dictionary")
         for soname in "${runtime_libraries[@]}"; do
             patterns+=(--include "*/x86_64-linux-gnu/$soname*")
         done
         tar -xzf "$archive" "${patterns[@]}"
         rm -f "$archive" SHA256SUMS
     )
-    missing="$(missing_runtime_libraries | tr '\n' ' ')"
-    [ -z "$missing" ] || fail "the runtime lacks $missing in $libs"
+    missing="$(missing_runtime_files | tr '\n' ' ')"
+    [ -z "$missing" ] || fail "the runtime lacks $missing in $runtime_dir/files"
     echo "   downloaded to $runtime_dir"
 fi
 

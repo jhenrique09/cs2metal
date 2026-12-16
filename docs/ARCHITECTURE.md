@@ -252,7 +252,11 @@ guest code** from the owner's copy of the Steam Linux Runtime, because macOS lib
 does not share their data layouts. So are the other libraries of that runtime the
 game links against and does not carry itself (libuuid for libtier0; glib, harfbuzz,
 zlib, and the rest for its font and video libraries): `tools/runtime-libraries.txt`
-lists them, and `install.sh` and the app extract exactly those.
+lists them, and `install.sh` and the app extract exactly those, with one data file,
+libthai's dictionary (`share/libthai/thbrk.tri`). libthai looks for it in `/usr/share`,
+which a Mac does not have, and the game's Pango does not check for its absence: the
+first Thai text it laid out, anywhere in the interface, ended the game with a read of
+address 0. The host names its directory in the guest's environment (`LIBTHAI_DICTDIR`).
 
 ## Diagnostics
 

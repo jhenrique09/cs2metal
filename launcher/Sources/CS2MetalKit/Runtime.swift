@@ -24,6 +24,13 @@ public struct SteamRuntime: Sendable {
         "libvdpau.so.1", "libxcb.so.1", "libz.so.1",
     ]
 
+    /// The one data file those libraries cannot do without: libthai's
+    /// dictionary, in the runtime's `files` directory. The game's Pango ends the
+    /// process on the first Thai text it lays out without it. The host tells
+    /// libthai where it is (LIBTHAI_DICTDIR). install.sh names the same file (a
+    /// test compares them).
+    public static let thaiDictionary = "share/libthai/thbrk.tri"
+
     public init(layout: Layout) {
         self.layout = layout
     }
@@ -36,11 +43,15 @@ public struct SteamRuntime: Sendable {
         }
     }
 
-    public var isInstalled: Bool { missingLibraries.isEmpty }
+    public var isInstalled: Bool {
+        missingLibraries.isEmpty
+            && FileManager.default.fileExists(atPath: layout.runtimeFiles.appendingPathComponent(Self.thaiDictionary).path)
+    }
 
-    /// tar's --include patterns: each soname and the file its link names.
+    /// tar's --include patterns: each soname and the file its link names, and
+    /// the Thai dictionary.
     static var extractPatterns: [String] {
-        libraries.flatMap { ["--include", "*/x86_64-linux-gnu/\($0)*"] }
+        libraries.flatMap { ["--include", "*/x86_64-linux-gnu/\($0)*"] } + ["--include", "*/\(thaiDictionary)"]
     }
 
     public func install(progress: Downloader.Progress? = nil) async throws {
