@@ -340,10 +340,22 @@ void hardware_tso_for_this_thread() {
 // CS2METAL_FEX_STATS=<file>: what FEXCore compiled and what its disk cache
 // answered, summed over the guest threads, a line every two seconds:
 //   <seconds since the start> compiled <blocks> in <ms> ms, <ms> on the
-//   busiest thread; cache <hits> hits, <misses> misses, <ms> ms of lookups
+//   busiest thread; cache <hits> hits, <misses> misses, <ms> ms of lookups;
+//   <n> blocks not in a thread's own table; <MB> MB of code in <n> buffers
 // The time of compiling counts the lookups and the loads of cached blocks,
-// as FEXCore counts it. FEXCore's errors go to the file too: a guest may close
-// the standard error, as the dedicated server does.
+// as FEXCore counts it. The code is what was written to every code buffer so
+// far; a second buffer means the first filled, and what it held is translated
+// again (native/fex/larger-code-buffers.patch counts both). FEXCore's errors
+// go to the file too: a guest may close the standard error, as the dedicated
+// server does.
+
+}  // namespace
+
+// FEXCore's, of native/fex/larger-code-buffers.patch.
+extern std::atomic<uint64_t> cs2metal_code_bytes;
+extern std::atomic<uint64_t> cs2metal_code_buffers;
+
+namespace {
 
 FILE *g_stats_file;
 std::mutex g_stats_lock;
@@ -378,10 +390,11 @@ void *fex_stats(void *) {
         // which the thread's own table did not have, is in it too.
         fprintf(g_stats_file,
                 "%.1f compiled %llu in %.0f ms, %.0f on the busiest thread; cache %llu hits, %llu misses, %.0f ms of lookups; "
-                "%llu blocks not in a thread's own table\n",
+                "%llu blocks not in a thread's own table; %.1f MB of code in %llu buffers\n",
                 (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e9, (unsigned long long)sum[2], (double)sum[0] * ms,
                 (double)sum[1] * ms, (unsigned long long)sum[3], (unsigned long long)sum[4], (double)sum[5] * ms,
-                (unsigned long long)sum[6]);
+                (unsigned long long)sum[6], (double)cs2metal_code_bytes.load(std::memory_order_relaxed) / (1024.0 * 1024.0),
+                (unsigned long long)cs2metal_code_buffers.load(std::memory_order_relaxed));
         fflush(g_stats_file);
     }
     return nullptr;

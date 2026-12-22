@@ -37,7 +37,7 @@ is as before and refuses to run guest code.
 
 FEXCore is FEX's at a pinned commit, with the macOS port's patch and then the
 patches of `native/fex/`, cs2metal's own. Run again, `tools/fex-build.sh`
-applies to its tree the patches added since and rebuilds. There are three:
+applies to its tree the patches added since and rebuilds. There are four:
 
 - `interrupt-check-off.patch` leaves out a store that the port had every
   translated block make to a page of the thread's state, for a way of stopping
@@ -53,6 +53,13 @@ applies to its tree the patches added since and rebuilds. There are three:
   sign-extended from the guest's bytes. The two forms agree in the bits that
   count, but with them apart the cache's validation reported one block in ten
   as different; with them alike it reports none.
+- `larger-code-buffers.patch` lets the buffer the threads translate into grow
+  to 512 MB, from 64, where FEXCore's goes from 16 to 128. A buffer that
+  fills is not grown: a larger one is started and what the full one held is
+  translated again when it next runs, and the client fills one of 128 MB
+  within minutes. Threads that fill one together now share the next, where
+  each started its own. The patch also counts the code written and the
+  buffers started ([measurement](CODE_BUFFER_MEASUREMENT_2026-12-22.md)).
 
 FEXCore's disk cache, which keeps each translated block in a file for later
 runs, is on when `CS2METAL_TRANSLATIONS` names a directory by an absolute
@@ -189,6 +196,6 @@ Both measured on an M1 Max with macOS 27.2.1, 28 November 2026.
 | `SIGUSR2` | Where each interrupted guest thread is: its guest `rip`, its registers, and the alignment counters; `CS2METAL_WHERE_CODE=1` adds the host instructions around it |
 | `CS2METAL_GUEST_PROFILE=<file>` | Where the guest threads spend their processor time: a sampler stops each running guest thread every millisecond (`CS2METAL_GUEST_PROFILE_US`) and counts the guest `rip` of the block it runs, or the host function outside translated code. The file is rewritten every ten seconds; `tools/guest-profile.py <file> <boot log>` sums it by guest module, given the same boot's log with `CS2METAL_MAPS=1` |
 | `CS2METAL_FEX_LOG=1` | FEXCore's own messages |
-| `CS2METAL_FEX_STATS=<file>` | What FEXCore compiled and what its disk cache answered, summed over the guest threads, a line every two seconds: the blocks compiled, the time in the compiler's entry in all and on the busiest thread, the cache's hits, misses, and time of lookups, and how many times a thread was to run a block its own table did not have. That time is not all compiling: an entry for a block compiled already is in it, and in a match those are nearly all of it ([measurement](TRANSLATION_CACHE_CLIENT_MEASUREMENT_2026-12-22.md)). FEXCore's errors go to the file too |
+| `CS2METAL_FEX_STATS=<file>` | What FEXCore compiled and what its disk cache answered, summed over the guest threads, a line every two seconds: the blocks compiled, the time in the compiler's entry in all and on the busiest thread, the cache's hits, misses, and time of lookups, how many times a thread was to run a block its own table did not have, and the megabytes of code written to FEXCore's code buffers with how many were started. That time is not all compiling: an entry for a block compiled already is in it, and in a match those are nearly all of it ([measurement](TRANSLATION_CACHE_CLIENT_MEASUREMENT_2026-12-22.md)). FEXCore's errors go to the file too |
 | `CS2METAL_NO_HW_TSO=1` | x86's memory order in software even where the host may have the processor's ([measurement](HARDWARE_TSO_MEASUREMENT_2026-12-02.md)), to compare the two. The log's `memory order:` line says which one a run has |
 | `FEX_<OPTION>=value` | Any FEXCore option, as FEX's own frontends take them: `FEX_TSOENABLED=0`, `FEX_MULTIBLOCK=0` |

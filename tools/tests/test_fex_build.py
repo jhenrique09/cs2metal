@@ -199,10 +199,50 @@ class PatchableImmediateTests(unittest.TestCase):
             names,
             [
                 "interrupt-check-off.patch",
+                "larger-code-buffers.patch",
                 "patchable-immediate-as-loaded.patch",
                 "tsc-without-host-address.patch",
             ],
         )
+
+
+class CodeBufferTests(unittest.TestCase):
+    def test_the_buffers_go_from_64_mb_to_512_mb(self) -> None:
+        patch = (PATCHES / "larger-code-buffers.patch").read_text()
+        self.assertIn("-static constexpr size_t MAX_CODE_SIZE = 1024 * 1024 * 128;\n", patch)
+        self.assertIn("+static constexpr size_t MAX_CODE_SIZE = 1024 * 1024 * 512;\n", patch)
+        self.assertIn("-static constexpr size_t INITIAL_CODE_SIZE = 1024 * 1024 * 16;\n", patch)
+        self.assertIn("+static constexpr size_t INITIAL_CODE_SIZE = 1024 * 1024 * 64;\n", patch)
+
+    def test_threads_that_fill_a_buffer_together_start_one(self) -> None:
+        # Each asked for a larger one in turn, and all but the last lost what
+        # they had translated into theirs.
+        patch = (PATCHES / "larger-code-buffers.patch").read_text()
+        self.assertIn("-    CurrentCodeBuffer = SharedCodeBuffers.StartLargerCodeBuffer();\n", patch)
+        self.assertIn(
+            "+    CurrentCodeBuffer = Latest != PrevCodeBuffer ? std::move(Latest) : "
+            "SharedCodeBuffers.StartLargerCodeBuffer();\n",
+            patch,
+        )
+
+    def test_no_other_patch_changes_the_files_it_does(self) -> None:
+        # It is second by its name and last on a tree that had the others, so
+        # it must apply either way.
+        mine = ("CPUBackend.cpp", "SharedCodeBufferManager.cpp", "SharedCodeBufferManager.h")
+        for other in PATCHES.glob("*.patch"):
+            if other.name == "larger-code-buffers.patch":
+                continue
+            text = other.read_text()
+            for name in mine:
+                self.assertNotIn(f"+++ b/FEXCore/Source/Interface/Core/{name}\n", text, other.name)
+
+    def test_the_frontend_reports_what_the_patch_counts(self) -> None:
+        patch = (PATCHES / "larger-code-buffers.patch").read_text()
+        frontend = (PATCHES / "frontend.cpp").read_text()
+        for counter in ("cs2metal_code_bytes", "cs2metal_code_buffers"):
+            self.assertIn(f"+std::atomic<uint64_t> {counter} {{}};\n", patch)
+            self.assertIn(f"extern std::atomic<uint64_t> {counter};", frontend)
+        self.assertIn("MB of code in %llu buffers", frontend)
 
 
 class TranslationCacheTests(unittest.TestCase):

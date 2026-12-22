@@ -1,0 +1,110 @@
+Lets FEXCore's code buffers grow to 512 MB, has threads that fill one share
+the next, and counts what is written to them.
+
+FEXCore's threads share one buffer for the code they translate. Upstream
+makes it 16 MB and, when it fills, does not grow it: it starts another of
+twice the size, up to 128 MB, and every translation in the full one is made
+again by whichever thread runs it next. 128 MB is the reach of a direct
+branch, which is how one block is linked to another.
+
+The game's client translates 166 MB of distinct code in its first two and a
+half minutes (docs/TRANSLATION_CACHE_CLIENT_MEASUREMENT_2026-12-22.md), so
+upstream's largest buffer fills in the middle of a session, whatever it
+started at, and again later. The buffers now go from 64 MB to 512 MB: a
+session starts fewer, and each later one has more room than what still runs
+needs. A buffer is address space until code is written to it. A block linked
+to one farther than a direct branch reaches is entered through its jump
+thunk, with a load and an indirect branch: Arm64JITCore::ExitFunctionLink
+already does that for any target it cannot reach, and no other code in the
+buffer branches across it.
+
+One buffer of 512 MB from the start was measured as well. It starts none
+again, and the frames of a still view were no faster than upstream's for it,
+where those of this patch were (docs/CODE_BUFFER_MEASUREMENT_2026-12-22.md):
+a new buffer holds only the code that still runs, close together.
+
+Threads that find a buffer full at the same moment each asked for a larger
+one, one after the other under the full buffer's lock, and each but the last
+lost what it had translated into the one it started. A boot of the client
+started six buffers for one that filled. The first thread now starts the
+buffer and the others take it.
+
+Two counters go with it, for the frontend's CS2METAL_FEX_STATS line: the
+bytes of code written to every buffer so far, and the buffers started.
+
+--- a/FEXCore/Source/Interface/Core/CPUBackend.cpp
++++ b/FEXCore/Source/Interface/Core/CPUBackend.cpp
+@@ -311,8 +311,11 @@
+   auto CPUBackend::AcquireNewSharedCodeBuffer() -> CodeBuffer* {
+     auto PrevCodeBuffer = CurrentCodeBuffer;
+ 
+-    // Resize the code buffer and reallocate our code size
+-    CurrentCodeBuffer = SharedCodeBuffers.StartLargerCodeBuffer();
++    // Threads that find the buffer full together come here one after the other, under the full buffer's lock.
++    // Upstream has each start a buffer larger than the last, and the threads before it lose what they translated
++    // into theirs. cs2metal has the first start one and the others take it.
++    auto Latest = SharedCodeBuffers.GetLatest();
++    CurrentCodeBuffer = Latest != PrevCodeBuffer ? std::move(Latest) : SharedCodeBuffers.StartLargerCodeBuffer();
+ 
+     RegisterForSignalHandler(std::move(PrevCodeBuffer));
+     return CurrentCodeBuffer.get();
+--- a/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
++++ b/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
+@@ -11,10 +11,20 @@
+ #include <FEXCore/Utils/PrctlUtils.h>
+ #endif
+ 
++std::atomic<uint64_t> cs2metal_code_bytes {};
++std::atomic<uint64_t> cs2metal_code_buffers {};
++
+ namespace FEXCore::CPU {
+-static constexpr size_t INITIAL_CODE_SIZE = 1024 * 1024 * 16;
+-// We don't want to move above 128MB atm because that means we will have to encode longer jumps
+-static constexpr size_t MAX_CODE_SIZE = 1024 * 1024 * 128;
++// Upstream starts at 16MB and stops at 128MB, the reach of a direct branch. A buffer that fills is not grown: a
++// larger one is started, and every translation in the full one is made again by the thread that next runs it.
++// cs2metal's guest translates to more than 128MB in a few minutes, so upstream's largest buffer fills again and
++// again. Here the buffers go from 64MB to 512MB: fewer are started, and the later ones have room for hours. One
++// of 512MB from the start was measured too, and the frames were no faster for it: a new buffer holds only what
++// still runs, close together. The pages are the system's until code is written to them. A block linked to one
++// out of a direct branch's reach is entered through its jump thunk, as Arm64JITCore::ExitFunctionLink has always
++// done for a target it cannot reach.
++static constexpr size_t MAX_CODE_SIZE = 1024 * 1024 * 512;
++static constexpr size_t INITIAL_CODE_SIZE = 1024 * 1024 * 64;
+ 
+ CodeBuffer::CodeBuffer(size_t Size, bool ShouldBeNamed)
+   : AllocatedSize(Size) {
+@@ -83,6 +93,7 @@
+ #endif
+ 
+   auto Buffer = fextl::make_shared<CodeBuffer>(Size, NameJITBuffers);
++  cs2metal_code_buffers.fetch_add(1, std::memory_order_relaxed);
+ 
+   Latest = Buffer;
+ 
+--- a/FEXCore/Source/Interface/Core/SharedCodeBufferManager.h
++++ b/FEXCore/Source/Interface/Core/SharedCodeBufferManager.h
+@@ -12,9 +12,15 @@
+ #include <FEXCore/Utils/SignalScopeGuards.h>
+ #include <FEXCore/Utils/TypeDefines.h>
+ 
++#include <atomic>
+ #include <cstddef>
+ #include <cstdint>
+ 
++// What cs2metal's frontend reports of the code buffers: the bytes of translated code written to every buffer so
++// far, and the buffers started. A second buffer means the first filled and its translations are being made again.
++extern std::atomic<uint64_t> cs2metal_code_bytes;
++extern std::atomic<uint64_t> cs2metal_code_buffers;
++
+ namespace FEXCore {
+ struct GuestToHostMap;
+ }
+@@ -60,6 +66,7 @@
+     }
+ 
+     // Managed to fit.
++    cs2metal_code_bytes.fetch_add(Size, std::memory_order_relaxed);
+     return {
+       .BufferBase = Ptr,
+       .BufferAllocationOffset = ExpectedOffset,
