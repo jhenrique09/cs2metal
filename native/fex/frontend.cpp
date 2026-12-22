@@ -349,8 +349,9 @@ FILE *g_stats_file;
 std::mutex g_stats_lock;
 std::vector<FEXCore::SHMStats::ThreadStats *> g_stats;
 // What the threads that ended had counted: compile time, the most of it on
-// one thread, blocks, hits, misses, lookup time.
-uint64_t g_stats_gone[6];
+// one thread, blocks, hits, misses, lookup time, and the times the thread's
+// own table of blocks did not have the one it was to run.
+uint64_t g_stats_gone[7];
 
 void *fex_stats(void *) {
     uint64_t hz;
@@ -359,7 +360,7 @@ void *fex_stats(void *) {
     const uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     for (;;) {
         usleep(2'000'000);
-        uint64_t sum[6];
+        uint64_t sum[7];
         {
             std::scoped_lock lk(g_stats_lock);
             memcpy(sum, g_stats_gone, sizeof sum);
@@ -370,11 +371,17 @@ void *fex_stats(void *) {
                 sum[3] += s->AccumulatedDiskCacheHitCount;
                 sum[4] += s->AccumulatedDiskCacheMissCount;
                 sum[5] += s->AccumulatedDiskCacheLookupTime;
+                sum[6] += s->AccumulatedCacheMissCount;
             }
         }
-        fprintf(g_stats_file, "%.1f compiled %llu in %.0f ms, %.0f on the busiest thread; cache %llu hits, %llu misses, %.0f ms of lookups\n",
+        // The time is FEXCore's, of every entry to its compiler: an entry for a block that is compiled already,
+        // which the thread's own table did not have, is in it too.
+        fprintf(g_stats_file,
+                "%.1f compiled %llu in %.0f ms, %.0f on the busiest thread; cache %llu hits, %llu misses, %.0f ms of lookups; "
+                "%llu blocks not in a thread's own table\n",
                 (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e9, (unsigned long long)sum[2], (double)sum[0] * ms,
-                (double)sum[1] * ms, (unsigned long long)sum[3], (unsigned long long)sum[4], (double)sum[5] * ms);
+                (double)sum[1] * ms, (unsigned long long)sum[3], (unsigned long long)sum[4], (double)sum[5] * ms,
+                (unsigned long long)sum[6]);
         fflush(g_stats_file);
     }
     return nullptr;
@@ -427,6 +434,7 @@ void destroy_thread(Thread *t) {
         g_stats_gone[3] += stats->AccumulatedDiskCacheHitCount;
         g_stats_gone[4] += stats->AccumulatedDiskCacheMissCount;
         g_stats_gone[5] += stats->AccumulatedDiskCacheLookupTime;
+        g_stats_gone[6] += stats->AccumulatedCacheMissCount;
         delete stats;
     }
     munmap(t->callret, CALLRET_SIZE + 2 * CALLRET_GUARD);

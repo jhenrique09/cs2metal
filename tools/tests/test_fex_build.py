@@ -231,6 +231,11 @@ class CounterTests(unittest.TestCase):
         frontend = (PATCHES / "frontend.cpp").read_text()
         self.assertIn('getenv("CS2METAL_FEX_STATS")', frontend)
         self.assertIn("t->fex->ThreadStats = stats;", frontend)
+        # The time FEXCore counts is of every entry to its compiler, and most
+        # entries in a match find a block compiled already: the line gives
+        # their count beside it, for a thread that ended as for one running.
+        self.assertEqual(frontend.count("AccumulatedCacheMissCount"), 2)
+        self.assertIn("blocks not in a thread's own table", frontend)
         doc = (REPO / "docs" / "NATIVE_HOST.md").read_text()
         self.assertIn("| `CS2METAL_FEX_STATS=<file>` |", doc)
 
