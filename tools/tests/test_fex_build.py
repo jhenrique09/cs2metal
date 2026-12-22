@@ -175,6 +175,36 @@ class TimeStampCounterTests(unittest.TestCase):
         self.assertNotIn("OffsetAddr = (uint64_t)", frontend)
 
 
+class PatchableImmediateTests(unittest.TestCase):
+    def test_a_compiled_block_loads_an_immediate_as_a_cached_one_does(self) -> None:
+        # The disk cache reads a patched immediate back from the guest's
+        # bytes, sign-extended. A compiled block that emitted the decoder's
+        # value was not the instructions the cache would load, and the
+        # cache's validation reported one block in ten.
+        patch = (PATCHES / "patchable-immediate-as-loaded.patch").read_text()
+        self.assertIn("+++ b/FEXCore/Source/Interface/Core/JIT/ALUOps.cpp", patch)
+        self.assertIn(" DEF_OP(PatchableGuestData) {\n", patch)
+        self.assertIn("+    memcpy(&Raw, reinterpret_cast<const void*>(Op->SiteAddress), Op->SiteSize);\n", patch)
+        # Only where the two agree in the bytes of the field.
+        self.assertIn("+    if (((uint64_t)Live & LowMask) == (Value & LowMask)) {\n", patch)
+        # The moves of addresses are left as they were.
+        self.assertNotIn("+  InsertGuestPatchableMove(RelocationTypes::RELOC_GUEST_PATCHABLE_RIP_MOVE", patch)
+
+    def test_the_patches_apply_in_the_order_of_their_names(self) -> None:
+        # Two patches change the same file; a tree fetched afresh applies
+        # them in the order of their names, a tree that had one already
+        # applies the other on top.
+        names = sorted(path.name for path in PATCHES.glob("*.patch"))
+        self.assertEqual(
+            names,
+            [
+                "interrupt-check-off.patch",
+                "patchable-immediate-as-loaded.patch",
+                "tsc-without-host-address.patch",
+            ],
+        )
+
+
 class CounterTests(unittest.TestCase):
     def test_the_counters_are_written_where_the_variable_says(self) -> None:
         # A measurement of what FEXCore compiles cites this variable; the

@@ -1,0 +1,47 @@
+Loads an immediate the disk cache may patch as a load of the cache would.
+
+FEXCore's disk cache keeps a block under its guest code with some immediates
+and displacements left out, so that blocks which differ only in those share
+one translation. The translation takes such a value from a move the cache
+patches when it loads the block: it reads the bytes of the guest instruction
+again and sign-extends them. A block compiled afresh emits the decoder's
+value instead, cut to the instruction's operand size.
+
+The two agree in the bits of the operand, and every user of the value takes
+it as it would take a register with anything above them. But a block was not
+the same instructions loaded as compiled: of the 58,000 blocks of a boot of
+the dedicated server, the cache's validation (FEX_DISKCACHEVALIDATION=1)
+reported 6,233 as different, every one at such a move, and a real difference
+would have been one more line among them.
+
+The compiled block now emits what a load would: the guest's bytes at the
+site, sign-extended, wherever that agrees with the decoder's value in the
+bytes of the field. A block is then the same whether it came from the cache
+or not, and the validation of the same boot reports nothing.
+
+--- a/FEXCore/Source/Interface/Core/JIT/ALUOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/ALUOps.cpp
+@@ -68,7 +68,22 @@
+ 
+ DEF_OP(PatchableGuestData) {
+   auto Op = IROp->C<IR::IROp_PatchableGuestData>();
+-  InsertGuestPatchableMove(RelocationTypes::RELOC_GUEST_PATCHABLE_DATA_MOVE, GetReg(Node), Op->Value, Op->SiteAddress, (uint8_t)Op->SiteSize);
++  // The disk cache masks these bytes out of the guest code it compares, and a block it loads gets the value
++  // back from the guest's bytes, sign-extended, where the decoder's value is cut to the instruction's
++  // operand size. Both suit every user of the value, which takes it as it would take a register with
++  // anything above the operand. Emitting what a load would emit makes a block the same instructions
++  // whether it was compiled or loaded, so the cache's validation compares like with like.
++  uint64_t Value = Op->Value;
++  {
++    uint64_t Raw = 0;
++    memcpy(&Raw, reinterpret_cast<const void*>(Op->SiteAddress), Op->SiteSize);
++    const int64_t Live = Op->SiteSize == 1 ? (int8_t)Raw : Op->SiteSize == 2 ? (int16_t)Raw : Op->SiteSize == 4 ? (int32_t)Raw : (int64_t)Raw;
++    const uint64_t LowMask = Op->SiteSize >= 8 ? ~0ULL : (1ULL << (8 * Op->SiteSize)) - 1;
++    if (((uint64_t)Live & LowMask) == (Value & LowMask)) {
++      Value = Live;
++    }
++  }
++  InsertGuestPatchableMove(RelocationTypes::RELOC_GUEST_PATCHABLE_DATA_MOVE, GetReg(Node), Value, Op->SiteAddress, (uint8_t)Op->SiteSize);
+ }
+ 
+ DEF_OP(PatchableGuestRIP) {

@@ -37,7 +37,7 @@ is as before and refuses to run guest code.
 
 FEXCore is FEX's at a pinned commit, with the macOS port's patch and then the
 patches of `native/fex/`, cs2metal's own. Run again, `tools/fex-build.sh`
-applies to its tree the patches added since and rebuilds. There are two:
+applies to its tree the patches added since and rebuilds. There are three:
 
 - `interrupt-check-off.patch` leaves out a store that the port had every
   translated block make to a page of the thread's state, for a way of stopping
@@ -48,6 +48,11 @@ applies to its tree the patches added since and rebuilds. There are two:
   frontend gives; this frontend has none to add, and the address it gave, of a
   zero in its own image, made every block that reads the counter good for one
   run of the host only.
+- `patchable-immediate-as-loaded.patch` has a compiled block load an immediate
+  that FEXCore's disk cache may patch as a block loaded from the cache does,
+  sign-extended from the guest's bytes. The two forms agree in the bits that
+  count, but with them apart the cache's validation reported one block in ten
+  as different; with them alike it reports none.
 
 ```
 ┌ guest: x86-64 Linux code, translated by FEXCore ────────────────────────┐
