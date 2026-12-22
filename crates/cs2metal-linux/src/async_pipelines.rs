@@ -31,6 +31,9 @@ use std::time::Duration;
 /// part of a map creates pipelines by the hundred, and waiting 20 ms for each
 /// held its frames for seconds (1 December 2026).
 pub(crate) const WAIT: Duration = Duration::from_millis(20);
+/// A frame that never ends: with no present for this long, as while a map
+/// loads, the waits counted so far are forgotten ([`Frame`]).
+const FRAME_AT_MOST: Duration = Duration::from_millis(100);
 /// Workers creating pipelines at once. Two at the utility class, measured
 /// beside four at the game's own class on 1 December 2026, held presents as
 /// long and took 101 s instead of 73 s to compile a cold match's pipelines,
@@ -569,6 +572,70 @@ fn destroy_real(destroy: u64, device: u64, result: i32, pipeline: u64) {
     }
 }
 
+/// The waits of one frame. [`WAIT`] is what a frame may wait for workers in
+/// all, not what each pipeline may: the game creates several in a frame, on
+/// the thread that records it and on those beside it, and 20 ms for each made
+/// frames of 40 to 85 ms (docs/ASYNC_PIPELINES_DECISION.md). Waits that
+/// overlap, on two threads, are counted one after the other, so a frame with
+/// many gives up sooner than it must.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Frame {
+    /// When the frame began: the last present, or the first wait since.
+    began: Duration,
+    waited: Duration,
+}
+
+impl Frame {
+    pub(crate) const fn new() -> Self {
+        Self {
+            began: Duration::ZERO,
+            waited: Duration::ZERO,
+        }
+    }
+
+    /// A present at `now` begins a frame.
+    fn presented(&mut self, now: Duration) {
+        *self = Self {
+            began: now,
+            waited: Duration::ZERO,
+        };
+    }
+
+    /// How long a pipeline created at `now` may wait for its worker: what is
+    /// left of the frame's [`WAIT`], and nothing while `compiling` pipelines
+    /// are still with the workers.
+    fn allowance(&mut self, now: Duration, compiling: usize) -> Duration {
+        if now.saturating_sub(self.began) > FRAME_AT_MOST {
+            self.presented(now);
+        }
+        if compiling == 0 {
+            WAIT.saturating_sub(self.waited)
+        } else {
+            Duration::ZERO
+        }
+    }
+
+    /// Counts a wait that took `spent`.
+    fn waited(&mut self, spent: Duration) {
+        self.waited = self.waited.saturating_add(spent);
+    }
+}
+
+static FRAME: Mutex<Frame> = Mutex::new(Frame::new());
+
+/// The time on the clock the frames are counted by.
+fn now() -> Duration {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
+
+/// The game presented a frame: the next one's waits are counted from nothing.
+pub(crate) fn presented() {
+    if let Ok(mut frame) = FRAME.lock() {
+        frame.presented(now());
+    }
+}
+
 /// A handle no driver object has: the address of a box of its own, kept until
 /// the stand-in is destroyed.
 fn new_stand_in() -> u64 {
@@ -583,8 +650,9 @@ fn forget_stand_in(stand_in: u64) {
 }
 
 /// Creates one graphics pipeline from a copied description: the pipeline, if
-/// the worker is done within [`WAIT`], else a stand-in. `None` when nothing
-/// could be queued, which the caller then creates as before.
+/// the worker is done within what is left of the frame's [`WAIT`], else a
+/// stand-in. `None` when nothing could be queued, which the caller then
+/// creates as before.
 pub(crate) fn create(device: u64, create: u64, destroy: u64, info: Owned) -> Option<(i32, u64)> {
     let slot = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
     let queue = workers().lock().ok()?;
@@ -605,14 +673,18 @@ pub(crate) fn create(device: u64, create: u64, destroy: u64, info: Owned) -> Opt
     drop(queue);
     let (lock, done) = &*slot;
     let guard = lock.lock().ok()?;
-    let wait = if COMPILING.load(Ordering::Acquire) == 0 {
-        WAIT
-    } else {
-        Duration::ZERO
-    };
+    let asked = now();
+    let wait = FRAME.lock().map_or(Duration::ZERO, |mut frame| {
+        frame.allowance(asked, COMPILING.load(Ordering::Acquire))
+    });
     let (mut guard, _) = done
         .wait_timeout_while(guard, wait, |s| s.made.is_none())
         .ok()?;
+    if !wait.is_zero()
+        && let Ok(mut frame) = FRAME.lock()
+    {
+        frame.waited(now().saturating_sub(asked));
+    }
     if let Some(made) = guard.made {
         return Some(made);
     }
@@ -872,6 +944,44 @@ mod tests {
             get::<u32>(get::<u64>(get::<u64>(owned.info(), 96), 24), 0),
             3
         );
+    }
+
+    #[test]
+    fn a_frame_waits_for_its_pipelines_twenty_milliseconds_in_all() {
+        let ms = Duration::from_millis;
+        let mut frame = Frame::new();
+        frame.presented(ms(1000));
+        // The first pipeline of a frame may wait as long as one ever did.
+        assert_eq!(frame.allowance(ms(1001), 0), WAIT);
+        frame.waited(ms(5));
+        assert_eq!(frame.allowance(ms(1006), 0), ms(15));
+        frame.waited(ms(12));
+        assert_eq!(frame.allowance(ms(1018), 0), ms(3));
+        // One that outlasts what was left: the rest of the frame waits for none.
+        frame.waited(ms(3));
+        assert_eq!(frame.allowance(ms(1021), 0), Duration::ZERO);
+        frame.waited(ms(40));
+        assert_eq!(frame.allowance(ms(1030), 0), Duration::ZERO);
+        // The next frame starts from nothing.
+        frame.presented(ms(1031));
+        assert_eq!(frame.allowance(ms(1032), 0), WAIT);
+        // While pipelines are with the workers no creation waits, as before.
+        assert_eq!(frame.allowance(ms(1032), 3), Duration::ZERO);
+    }
+
+    #[test]
+    fn waits_are_forgotten_when_no_frame_is_presented() {
+        let ms = Duration::from_millis;
+        let mut frame = Frame::new();
+        frame.presented(ms(1000));
+        frame.waited(WAIT);
+        assert_eq!(frame.allowance(ms(1050), 0), Duration::ZERO);
+        // A map loading presents nothing for seconds: its pipelines are not
+        // all left to the workers for one wait long ago.
+        assert_eq!(frame.allowance(ms(1101), 0), WAIT);
+        frame.waited(WAIT);
+        assert_eq!(frame.allowance(ms(1150), 0), Duration::ZERO);
+        assert_eq!(frame.allowance(ms(1202), 0), WAIT);
     }
 
     #[test]

@@ -9,6 +9,9 @@ that would leave every draw in, knowing that it changes what is drawn. It
 amends rule 3 of the [anti-cheat and integrity
 policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) for this one case.
 
+Amended on 22 December 2026 by the owner: the 20 ms the game waits for a
+pipeline are counted by the frame, not for each pipeline (item 1 below).
+
 ## Context
 
 - **What no record covers still holds a frame.** After the shader cache's
@@ -46,6 +49,17 @@ policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) for this one case.
    64 ms, and 27 to 92 pipelines a session outlasted the wait though Metal
    held their shaders; since 22 December 2026 the driver keeps its
    conversions in files ([decision](SHADER_CONVERSION_CACHE_DECISION.md)).
+   Since 22 December 2026 the 20 ms are a frame's, not each pipeline's. The
+   game creates several pipelines in a frame, on the thread that records it
+   and on three beside it, and the main thread waits for them all: a frame of
+   that day's match took 45 ms for five creations of 4 to 20 ms
+   ([measurement](SHADER_CONVERSION_CACHE_MEASUREMENT_2026-12-22.md)). The
+   waits between one present and the next are added up, and a pipeline
+   created once they reach 20 ms gets its stand-in at once. Waits on two
+   threads at the same time are counted one after the other, so such a frame
+   gives up sooner than it must. With no present for 100 ms, as while a map
+   loads, the count starts again. The owner allowed it that day, knowing that
+   it leaves more draws out, each for a few frames.
 2. **Past the wait, the game gets a stand-in.** The stand-in is a handle of the
    host's own. Binding it binds its pipeline once a worker has made it. While
    that pipeline compiles, nothing is bound and the command buffer's draws
@@ -111,3 +125,9 @@ policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) for this one case.
 - Pipelines a worker makes are not added to the game's own pipeline cache.
   Metal's cache, which the shader cache's replay fills, holds them instead.
 - Four more threads in the host, idle unless a pipeline compiles.
+- With the wait counted by the frame, a frame that creates several pipelines
+  the Mac has not seen is held 20 ms for them in all, where it was held 20 ms
+  for each, and more of them are drawn a few frames late. **Not measured on
+  frames**: a session whose caches are full creates no such pipeline, and the
+  frame of 45 ms that prompted it was seen once. The unit tests cover the
+  count; the client ran a match of five minutes with it, as before.

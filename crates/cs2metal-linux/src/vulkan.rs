@@ -199,6 +199,7 @@ fn wrapper(name: &[u8]) -> Option<u64> {
         b"vkCmdBeginRenderingKHR" if tracing() => begin_rendering_khr as *const (),
         b"vkAcquireNextImageKHR" if tracing() => acquire_next_image as *const (),
         b"vkQueuePresentKHR" if tracing() => queue_present as *const (),
+        b"vkQueuePresentKHR" if crate::async_pipelines::enabled() => present as *const (),
         _ => return None,
     };
     Some(f as u64)
@@ -226,6 +227,7 @@ fn guest_function(name: &CStr, host: u64) -> u64 {
         b"vkResetCommandBuffer" => Some(&RESET_COMMAND_BUFFER),
         b"vkFreeCommandBuffers" => Some(&FREE_COMMAND_BUFFERS),
         b"vkCmdBindPipeline" => Some(&BIND_PIPELINE),
+        b"vkQueuePresentKHR" => Some(&QUEUE_PRESENT),
         b"vkCmdDraw" => Some(&DRAW),
         b"vkCmdDrawIndexed" => Some(&DRAW_INDEXED),
         b"vkCmdDrawIndirect" => Some(&DRAW_INDIRECT),
@@ -1848,9 +1850,25 @@ fn note_present() {
     }
 }
 
+static QUEUE_PRESENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `vkQueuePresentKHR`: a frame ends here for the pipelines created in it,
+/// which share one wait for their workers (`async_pipelines::Frame`).
+extern "C" fn present(queue: u64, info: u64) -> i32 {
+    crate::async_pipelines::presented();
+    let real = QUEUE_PRESENT.load(std::sync::atomic::Ordering::Acquire);
+    if real == 0 {
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    // SAFETY: the loader's vkQueuePresentKHR.
+    let f: extern "C" fn(u64, u64) -> i32 = unsafe { std::mem::transmute(real as usize) };
+    f(queue, info)
+}
+
 /// `vkQueuePresentKHR`, traced.
 extern "C" fn queue_present(queue: u64, info: u64) -> i32 {
     note_present();
+    crate::async_pipelines::presented();
     let device = DEVICE.lock().map_or(0, |d| *d);
     let f = device_function(device, c"vkQueuePresentKHR");
     if f == 0 {
@@ -2202,6 +2220,22 @@ mod tests {
             ] {
                 assert!(wrapper(name.as_bytes()).is_some(), "{name}");
             }
+            // A frame's pipelines share one wait, and the frame ends at its
+            // present.
+            assert!(wrapper(b"vkQueuePresentKHR").is_some());
         }
+    }
+
+    #[test]
+    fn a_present_goes_on_to_the_loader() {
+        extern "C" fn loader(queue: u64, info: u64) -> i32 {
+            (queue + info) as i32
+        }
+        use std::sync::atomic::Ordering;
+        // Before the game has asked for the function there is none to call.
+        assert_eq!(present(40, 2), VK_ERROR_INITIALIZATION_FAILED);
+        QUEUE_PRESENT.store(loader as *const () as usize as u64, Ordering::Release);
+        assert_eq!(present(40, 2), 42);
+        QUEUE_PRESENT.store(0, Ordering::Release);
     }
 }
