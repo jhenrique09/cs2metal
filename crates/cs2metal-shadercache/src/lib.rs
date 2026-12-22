@@ -386,6 +386,37 @@ pub struct Driver {
     pub loader: PathBuf,
 }
 
+/// What the replayer's environment is given, and what it must not inherit,
+/// for it to reach the driver as the game does.
+fn replayer_environment(
+    driver: &Driver,
+) -> (Vec<(&'static str, std::ffi::OsString)>, [&'static str; 4]) {
+    let loader_dir = driver.loader.parent().unwrap_or(Path::new("/"));
+    (
+        vec![
+            ("VK_DRIVER_FILES", driver.manifest.clone().into()),
+            // The replayer opens the loader by its name, which dyld looks for
+            // here last. DYLD_LIBRARY_PATH would find it too, and would then
+            // open every library by its name from that directory first: the
+            // Vulkan SDK's holds a MoltenVK of its own, which took the place
+            // of the driver the manifest names.
+            ("DYLD_FALLBACK_LIBRARY_PATH", loader_dir.into()),
+            // As the host sets it for the game: Metal compiles several
+            // shaders at once.
+            (
+                "MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION",
+                "1".into(),
+            ),
+        ],
+        [
+            "DYLD_LIBRARY_PATH",
+            "VK_ICD_FILENAMES",
+            "VK_LOADER_LAYERS_ENABLE",
+            "VK_INSTANCE_LAYERS",
+        ],
+    )
+}
+
 /// What a replay did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Replayed {
@@ -410,10 +441,14 @@ pub fn replay(
         .filter_map(|g| g.record)
         .collect();
     let log_file = std::fs::File::create(log).map_err(io_at(log))?;
-    let loader_dir = driver.loader.parent().unwrap_or(Path::new("/"));
+    let (set, unset) = replayer_environment(driver);
     let mut replayed = Replayed::default();
     for path in groups {
-        let mut child = Command::new(&tools.replayer)
+        let mut command = Command::new(&tools.replayer);
+        for name in unset {
+            command.env_remove(name);
+        }
+        let mut child = command
             .arg(&path)
             .args([
                 "--num-threads",
@@ -421,14 +456,7 @@ pub fn replay(
                 "--trust-recorded",
                 "--report-progress",
             ])
-            .env("VK_DRIVER_FILES", &driver.manifest)
-            .env("DYLD_LIBRARY_PATH", loader_dir)
-            // As the host sets it for the game: Metal compiles several
-            // shaders at once.
-            .env("MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION", "1")
-            .env_remove("VK_ICD_FILENAMES")
-            .env_remove("VK_LOADER_LAYERS_ENABLE")
-            .env_remove("VK_INSTANCE_LAYERS")
+            .envs(set.iter().map(|(name, value)| (name, value)))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(log_file.try_clone().map_err(io_at(log))?)
@@ -725,6 +753,33 @@ echo "fossilize-progress 0 2"; echo "fossilize-progress 1 2"; echo noise; echo "
             "{words}"
         );
         assert!(words.contains("driver /m/icd.json"), "{words}");
+    }
+
+    #[test]
+    fn the_replayer_takes_the_loader_by_name_and_the_driver_by_its_path() {
+        // A shell cannot show it: macOS hands a protected program no DYLD
+        // variable.
+        let driver = Driver {
+            manifest: "/m/icd.json".into(),
+            loader: "/sdk/lib/libvulkan.1.dylib".into(),
+        };
+        let (set, unset) = replayer_environment(&driver);
+        let value = |name: &str| {
+            set.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| v.to_string_lossy().into_owned())
+        };
+        assert_eq!(value("VK_DRIVER_FILES").as_deref(), Some("/m/icd.json"));
+        // Where the loader's name is looked for after everywhere else.
+        assert_eq!(
+            value("DYLD_FALLBACK_LIBRARY_PATH").as_deref(),
+            Some("/sdk/lib")
+        );
+        // Never the path dyld tries before a library's own: the directory may
+        // hold another libMoltenVK.dylib.
+        assert_eq!(value("DYLD_LIBRARY_PATH"), None);
+        assert!(unset.contains(&"DYLD_LIBRARY_PATH"));
+        assert!(unset.contains(&"VK_ICD_FILENAMES"));
     }
 
     #[test]

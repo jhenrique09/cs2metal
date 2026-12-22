@@ -63,6 +63,15 @@ what is drawn and needs a decision of its own.
    the host's bundle, with its progress on screen ("Preparing shaders"). It
    starts on its own after an update of the app or of macOS. It can be skipped;
    an online start while the record is not replayed asks first.
+   The replayer opens the Vulkan loader by name and is shown its directory as
+   dyld's fallback path, so that the driver is the one the manifest names.
+   Until 22 December 2026 the directory was given as `DYLD_LIBRARY_PATH`,
+   which dyld tries before a library's own path: started by `run.sh`, where
+   the loader is the Vulkan SDK's, the replay loaded the MoltenVK that sits
+   beside it in the SDK, release 1.4.2, in place of the pinned driver, and
+   filled Metal's cache with what that one writes. The app, whose loader sits
+   beside the pinned driver, was not affected. (CONFIRMED by the libraries
+   dyld lists for a replay, before and after)
 4. **A first record is offered.** The app's settings offer to record it, by
    the owner's choice of 1 December 2026 there only: the game starts offline
    (`-insecure`) without the Steam overlay and in the background
