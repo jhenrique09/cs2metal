@@ -75,6 +75,11 @@ newer MoltenVK than the SDK's" of [future work](FUTURE_WORK.md).
    takes its count from a buffer before the Metal render pass begins, where
    MoltenVK ended the pass at the draw and began another: seventeen of the
    113 passes of a frame ([decision](INDIRECT_COUNT_DECISION.md)).
+   The sixth, of the same day, commits the Metal command buffer of a
+   submission in parts as its command buffers are encoded, so that the GPU
+   starts on a frame while the rest of it is encoded and no part holds eighty
+   render passes in a row, after which Apple's driver idles the GPU
+   ([decision](COMMAND_BUFFER_PARTS_DECISION.md)).
 
 ## Consequences
 

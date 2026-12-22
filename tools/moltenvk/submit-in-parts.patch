@@ -1,0 +1,103 @@
+Commits the Metal command buffer of a queue submission in parts, where
+MoltenVK committed it once, after the last command buffer was encoded.
+MoltenVK encodes the Vulkan command buffers of a vkQueueSubmit into one
+MTLCommandBuffer at the submit, and the GPU has nothing of the frame until all
+of it is encoded. Counter-Strike 2 submits a frame as a series of command
+buffers that become about a hundred Metal passes, and the submit lasts several
+milliseconds in which the GPU waits
+(docs/COMMAND_BUFFER_PARTS_MEASUREMENT_2026-12-22.md).
+
+One MTLCommandBuffer for the frame also runs into a limit of Apple's driver: a
+render pass that depends on the pass before it extends a chain, and after
+eighty such passes in a row the GPU sits idle for 0.6 to 0.8 ms before the
+next (spikes/metal-pass-chain). A frame of the game at 1920 by 1080 has 84
+render passes and that gap; shorter command buffers committed as they are
+encoded do not stall.
+
+After each command buffer of a submission but the last, the submission now
+commits what it has encoded once that holds eight Metal render passes or more,
+and the next command buffer begins another MTLCommandBuffer. It is the path a
+prefilled command buffer already takes: wait semaphores are encoded into the
+first part, signals and the completion of the submission go with the last, a
+visibility buffer is returned with the part that used it, and Metal runs the
+parts of one queue in the order they were enqueued. No Vulkan command buffer
+is split. MVK_CONFIG_COMMIT_AFTER_RENDER_PASSES in the environment sets the
+number of render passes, and 0 commits once, as before.
+
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h
+index 2c3982f..6753618 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h
+@@ -58,6 +58,9 @@ typedef struct MVKCommandEncodingContext {
+ 	MVKVisibilityBuffer visibilityResultBuffer;
+ 	BarrierFenceSlots fenceSlots;
+ 
++	/** The Metal render passes encoded so far into the active MTLCommandBuffer of the submission. */
++	uint32_t mtlRenderPassCount = 0;
++
+ 	void syncFences(MVKDevice *device, id<MTLCommandBuffer> mtlCommandBuffer);
+ 	MVKRenderPass* getRenderPass() { return _renderPass; }
+ 	MVKFramebuffer* getFramebuffer() { return _framebuffer; }
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
+index 9bbf3df..7cdcca6 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
+@@ -982,6 +982,7 @@ static MVKBarrierStage commandUseToBarrierStage(MVKCommandUse use) {
+ 	}
+ 
+     _mtlRenderEncoder = [_mtlCmdBuffer renderCommandEncoderWithDescriptor: mtlRPDesc];
++	_pEncodingContext->mtlRenderPassCount++;
+ 	retainIfImmediatelyEncoding(_mtlRenderEncoder);
+ 	_cmdBuffer->setMetalObjectLabel(_mtlRenderEncoder, getMTLRenderCommandEncoderName(cmdUse));
+ 	getState().beginGraphicsEncoding(getSampleCount());
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
+index dec4b45..9b43545 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
+@@ -544,6 +544,7 @@
+ 	// may destroy this instance before this function ends.
+ 	id<MTLCommandBuffer> mtlCmdBuff = signalCompletion ? getActiveMTLCommandBuffer() : _activeMTLCommandBuffer;
+ 	_activeMTLCommandBuffer = nil;
++	_encodingContext.mtlRenderPassCount = 0;
+ 
+ 	uint64_t startTime = getPerformanceTimestamp();
+ 	[mtlCmdBuff addCompletedHandler: ^(id<MTLCommandBuffer> mtlCB) {
+@@ -662,11 +663,37 @@
+ }
+ 
+ 
++// The number of Metal render passes after which the MTLCommandBuffer of a submission is committed
++// while command buffers of the submission remain to be encoded, or zero to commit it once, at the
++// end. MVK_CONFIG_COMMIT_AFTER_RENDER_PASSES in the environment sets it.
++static uint32_t mvkCommitAfterRenderPasses() {
++	static const uint32_t count = []{
++		const char* cfg = getenv("MVK_CONFIG_COMMIT_AFTER_RENDER_PASSES");
++		if ( !(cfg && cfg[0]) ) { return 8u; }
++		char* end = nullptr;
++		unsigned long value = strtoul(cfg, &end, 10);
++		return (end == cfg || *end || value > UINT32_MAX) ? 8u : (uint32_t)value;
++	}();
++	return count;
++}
++
+ template <size_t N>
+ void MVKQueueFullCommandBufferSubmission<N>::submitCommandBuffers() {
+ 	uint64_t startTime = getPerformanceTimestamp();
+ 
+-	for (auto& cbInfo : _cmdBuffers) { cbInfo.commandBuffer->submit(this, &_encodingContext); }
++	// A submission of many command buffers is committed to Metal in parts: once what is encoded
++	// holds enough render passes, it is committed and the next command buffer begins another
++	// MTLCommandBuffer, as it does after a prefilled one. The GPU then starts on the first part
++	// while the rest is encoded, and no MTLCommandBuffer grows into a long run of render passes
++	// that each depend on the one before.
++	uint32_t commitAfter = mvkCommitAfterRenderPasses();
++	size_t cbCnt = _cmdBuffers.size();
++	for (size_t i = 0; i < cbCnt; i++) {
++		_cmdBuffers[i].commandBuffer->submit(this, &_encodingContext);
++		if (commitAfter && i + 1 < cbCnt && _activeMTLCommandBuffer && _encodingContext.mtlRenderPassCount >= commitAfter) {
++			commitActiveMTLCommandBuffer();
++		}
++	}
+ 
+ 	addPerformanceInterval(getPerformanceStats().queue.submitCommandBuffers, startTime);
+ }

@@ -114,6 +114,7 @@ class BuildTests(unittest.TestCase):
                 "merge-renderings.patch",
                 "pass-indirect-counts-ahead.patch",
                 "shader-write-on-first-storage-use.patch",
+                "submit-in-parts.patch",
                 "zero-new-render-targets.patch",
             ],
         )
@@ -170,6 +171,36 @@ class BuildTests(unittest.TestCase):
         # The conversions of one pass do not outlive it, and there is a way back.
         self.assertIn("+\t_indirectCountConversions.clear();", patch)
         self.assertIn("MVK_CONFIG_INDIRECT_COUNTS_AHEAD", patch)
+
+    def test_a_submission_is_committed_in_parts(self) -> None:
+        # One Metal command buffer for a frame keeps the GPU waiting while the
+        # frame is encoded, and after eighty render passes that each depend on
+        # the one before, Apple's driver idles the GPU for most of a millisecond
+        # (docs/COMMAND_BUFFER_PARTS_MEASUREMENT_2026-12-22.md).
+        patch = (PATCHES / "submit-in-parts.patch").read_text()
+        self.assertIn("+++ b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm", patch)
+        # Between command buffers only, never after the last, and once enough passes are encoded.
+        self.assertIn("+\t\t_cmdBuffers[i].commandBuffer->submit(this, &_encodingContext);", patch)
+        self.assertIn(
+            "+\t\tif (commitAfter && i + 1 < cbCnt && _activeMTLCommandBuffer"
+            " && _encodingContext.mtlRenderPassCount >= commitAfter) {\n"
+            "+\t\t\tcommitActiveMTLCommandBuffer();",
+            patch,
+        )
+        # The passes counted are those of the Metal command buffer being filled.
+        self.assertIn("+\t_pEncodingContext->mtlRenderPassCount++;", patch)
+        self.assertIn(
+            " \t_activeMTLCommandBuffer = nil;\n+\t_encodingContext.mtlRenderPassCount = 0;", patch
+        )
+        # Eight passes unless the environment says otherwise; zero commits once, as before.
+        self.assertIn('+\t\tif ( !(cfg && cfg[0]) ) { return 8u; }', patch)
+        self.assertIn("MVK_CONFIG_COMMIT_AFTER_RENDER_PASSES", patch)
+        # It changes the same files as the patches before it and applies after them.
+        names = sorted(p.name for p in PATCHES.glob("*.patch"))
+        self.assertGreater(names.index("submit-in-parts.patch"), names.index("merge-renderings.patch"))
+        self.assertGreater(
+            names.index("submit-in-parts.patch"), names.index("pass-indirect-counts-ahead.patch")
+        )
 
     def test_new_render_targets_are_cleared_to_zero(self) -> None:
         # An Apple GPU hands out a new texture holding magenta (NaN in float
