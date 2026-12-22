@@ -81,7 +81,7 @@ It can be stopped and run again; it skips what is already done. In order, it:
            cs2-linux.overlay/   everything the game writes into its installation
            sniper/              the C++ runtime
            baselines/           the integrity baseline
-           translations/        the host's translations of the game's code, kept
+           translations/        the native host's translations of the game's code, kept
                                 from one run to the next
            first-launch         marks that the first launch has happened
   logs/    one log per session, and the game's console log of the session before
@@ -133,7 +133,7 @@ it off secured servers: practice matches with bots, with no such risk.
 | Loads Steam's overlay (Shift+Tab) into the host | `CS2METAL_NO_OVERLAY=1` |
 | Leaves the opening movie out | `CS2METAL_KEEP_INTRO=1` |
 | Records the pipelines the game creates, and prepares Metal's shader cache from that record when another driver or macOS left it untrusted (see below) | `CS2METAL_NO_PIPELINE_RECORD=1` |
-| Has the host keep its translations of the game's code in `~/cs2-metal/data/translations`, about 330 MB, so that the next start does not translate them again ([decision](TRANSLATION_CACHE_DECISION.md)) | `CS2METAL_TRANSLATIONS=` to keep none, `CS2METAL_TRANSLATIONS=<dir>` for another place |
+| With `-native`, has the host keep its translations of the game's code in `~/cs2-metal/data/translations`, about 330 MB, so that the next start does not translate them again ([decision](TRANSLATION_CACHE_DECISION.md)). The Rosetta host has none to keep: Rosetta translates for it | `CS2METAL_TRANSLATIONS=` to keep none, `CS2METAL_TRANSLATIONS=<dir>` for another place |
 
 Other arguments go to the engine: `run.sh +map de_dust2`. Diagnostic variables such
 as `CS2METAL_SDL_TRACE=1` and `CS2METAL_VULKAN_TRACE=1` pass through to the host

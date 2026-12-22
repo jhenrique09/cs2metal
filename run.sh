@@ -58,8 +58,9 @@
 #                                    Metal's shader cache from them (docs/SHADER_CACHE_DECISION.md)
 #   CS2METAL_ASYNC_PIPELINES=0       wait for each new pipeline Metal compiles, rather than
 #                                    leave its draws out until it is ready (docs/ASYNC_PIPELINES_DECISION.md)
-#   CS2METAL_TRANSLATIONS=<dir>      keep the translations of the game's code there instead of in
-#                                    ~/cs2-metal/data/translations; set to nothing, keep none
+#   CS2METAL_TRANSLATIONS=<dir>      with -native, keep the translations of the game's code there
+#                                    instead of in ~/cs2-metal/data/translations; set to nothing,
+#                                    keep none
 #                                    (docs/TRANSLATION_CACHE_DECISION.md)
 #   CS2METAL_*                       diagnostics, passed through (e.g. CS2METAL_SDL_TRACE=1)
 #   VK_DRIVER_FILES=<manifest>       another Vulkan driver than the installed MoltenVK
@@ -221,9 +222,9 @@ mkdir -p "$logs_dir"
 # prepared from the record when it cannot be trusted (common.sh).
 use_shader_cache "$host_bin"
 
-# The translations of the game's code are kept from one run to the next
-# (docs/TRANSLATION_CACHE_DECISION.md). A value in the environment stands, an
-# empty one too: the host keeps none then.
+# The native host keeps its translations of the game's code from one run to
+# the next (docs/TRANSLATION_CACHE_DECISION.md); the Rosetta host has none. A
+# value in the environment stands, an empty one too: the host keeps none then.
 export CS2METAL_TRANSLATIONS="${CS2METAL_TRANSLATIONS-$translations_dir}"
 
 log="$logs_dir/cs2-$(date +%Y%m%d-%H%M%S).log"
