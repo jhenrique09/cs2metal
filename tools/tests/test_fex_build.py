@@ -1,0 +1,162 @@
+"""Tests for tools/fex-build.sh: how cs2metal's own patches reach a FEX tree,
+and what the patches rely on. Nothing here fetches or builds FEX: the script
+runs on a stand-in tree, with a stand-in for CMake.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+BUILD = REPO / "tools" / "fex-build.sh"
+PATCHES = REPO / "native" / "fex"
+
+FIRST = """A first patch.
+
+--- a/file.txt
++++ b/file.txt
+@@ -1,2 +1,2 @@
+-one
++ONE
+ two
+"""
+
+SECOND = """A second patch.
+
+--- a/file.txt
++++ b/file.txt
+@@ -1,2 +1,2 @@
+ ONE
+-two
++TWO
+"""
+
+
+def git(where: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(where), *args], check=True, capture_output=True)
+
+
+class Checkout:
+    """A repository holding the script and patches of its own, and a FEX tree
+    as the script leaves one after the macOS port's patch."""
+
+    def __init__(self, root: Path) -> None:
+        self.repo = root / "repo"
+        (self.repo / "tools").mkdir(parents=True)
+        (self.repo / "native" / "fex").mkdir(parents=True)
+        shutil.copy(BUILD, self.repo / "tools" / "fex-build.sh")
+        git(self.repo, "init", "-q")
+        self.dir = root / "fex-native"
+        self.tree = self.dir / "FEX"
+        self.tree.mkdir(parents=True)
+        git(self.tree, "init", "-q")
+        (self.tree / "file.txt").write_text("one\ntwo\n")
+        # A CMake that does nothing, so the script ends after its patches.
+        self.bin = root / "bin"
+        self.bin.mkdir()
+        stub = self.bin / "cmake"
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o755)
+
+    def patch(self, name: str, text: str | None) -> None:
+        path = self.repo / "native" / "fex" / name
+        if text is None:
+            path.unlink()
+        else:
+            path.write_text(text)
+
+    def build(self) -> subprocess.CompletedProcess[str]:
+        env = {"PATH": f"{self.bin}:/usr/bin:/bin:/usr/sbin", "HOME": str(self.dir.parent)}
+        return subprocess.run(
+            [str(self.repo / "tools" / "fex-build.sh"), str(self.dir)],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        )
+
+    def file(self) -> str:
+        return (self.tree / "file.txt").read_text()
+
+
+class PatchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        self.checkout = Checkout(Path(os.path.realpath(self.root.name)))
+
+    def test_a_tree_fetched_before_a_patch_existed_gets_it(self) -> None:
+        self.checkout.patch("first.patch", FIRST)
+        done = self.checkout.build()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("applied first.patch", done.stdout)
+        self.assertEqual(self.checkout.file(), "ONE\ntwo\n")
+
+    def test_a_patch_is_applied_once(self) -> None:
+        self.checkout.patch("first.patch", FIRST)
+        self.assertEqual(self.checkout.build().returncode, 0)
+        again = self.checkout.build()
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertNotIn("applied", again.stdout)
+        self.assertEqual(self.checkout.file(), "ONE\ntwo\n")
+
+    def test_a_patch_added_later_is_applied_on_top(self) -> None:
+        self.checkout.patch("first.patch", FIRST)
+        self.assertEqual(self.checkout.build().returncode, 0)
+        self.checkout.patch("second.patch", SECOND)
+        done = self.checkout.build()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("applied second.patch", done.stdout)
+        self.assertNotIn("applied first.patch", done.stdout)
+        self.assertEqual(self.checkout.file(), "ONE\nTWO\n")
+
+    def test_a_patch_that_changed_asks_for_a_new_tree(self) -> None:
+        self.checkout.patch("first.patch", FIRST)
+        self.assertEqual(self.checkout.build().returncode, 0)
+        self.checkout.patch("first.patch", FIRST.replace("A first", "Another first"))
+        done = self.checkout.build()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("first.patch changed or went away", done.stderr)
+        self.assertEqual(self.checkout.file(), "ONE\ntwo\n")
+
+    def test_a_patch_that_went_away_asks_for_a_new_tree(self) -> None:
+        self.checkout.patch("first.patch", FIRST)
+        self.assertEqual(self.checkout.build().returncode, 0)
+        self.checkout.patch("first.patch", None)
+        done = self.checkout.build()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("first.patch changed or went away", done.stderr)
+
+    def test_a_tree_without_patches_builds(self) -> None:
+        done = self.checkout.build()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.checkout.file(), "one\ntwo\n")
+
+
+class InterruptCheckTests(unittest.TestCase):
+    def test_the_check_of_the_interrupt_page_is_left_off(self) -> None:
+        # The macOS port has every block of translated code store to the
+        # interrupt page, twice at an entry point: 2.4% of the game's processor
+        # time (docs/JIT_INTERRUPT_CHECK_MEASUREMENT_2026-12-22.md).
+        patch = (PATCHES / "interrupt-check-off.patch").read_text()
+        self.assertIn("+++ b/FEXCore/Source/Interface/Core/Core.cpp", patch)
+        self.assertIn("-#ifdef __APPLE__\n", patch)
+        self.assertIn("-  Config.NeedsPendingInterruptFaultCheck = true;\n", patch)
+        self.assertNotIn("+  Config.NeedsPendingInterruptFaultCheck", patch)
+        # Upstream's own use of the check, for its gdbserver, stays.
+        self.assertIn("     Config.NeedsPendingInterruptFaultCheck = true;\n", patch)
+
+    def test_the_frontend_does_not_use_the_interrupt_page(self) -> None:
+        # The patch is right only while nothing protects the page to stop a
+        # thread: a frontend that starts to must turn the check back on.
+        frontend = (PATCHES / "frontend.cpp").read_text()
+        self.assertNotIn("InterruptFaultPage", frontend)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -35,6 +35,14 @@ cs2metal's frontend (`native/fex/frontend.cpp`), whenever FEXCore is found in
 `~/cs2-metal/src/fex-native` (or `CS2METAL_FEX_DIR`). Without it the arm64 build
 is as before and refuses to run guest code.
 
+FEXCore is FEX's at a pinned commit, with the macOS port's patch and then the
+patches of `native/fex/`, cs2metal's own. Run again, `tools/fex-build.sh`
+applies to its tree the patches added since and rebuilds. There is one:
+`interrupt-check-off.patch` leaves out a store that the port had every
+translated block make to a page of the thread's state, for a way of stopping
+threads that this frontend does not use
+([measurement](JIT_INTERRUPT_CHECK_MEASUREMENT_2026-12-22.md)).
+
 ```
 ┌ guest: x86-64 Linux code, translated by FEXCore ────────────────────────┐
 │ ld.so and glibc 2.31 (rebuilt) · the program and its libraries          │

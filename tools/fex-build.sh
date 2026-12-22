@@ -10,8 +10,11 @@
 # with a write scope around every write, gives Linux-only calls their macOS
 # forms, and leaves out FEX's 4 KiB guard pages, which 16 KiB host pages
 # cannot hold. Then every patch in native/fex/*.patch, cs2metal's own, is
-# applied in name order. The CMake build goes to <dir>/build. Run again on an
-# existing <dir>, it only rebuilds; delete <dir> to fetch again.
+# applied in name order, and <dir>/patches-applied records each by its
+# checksum. The CMake build goes to <dir>/build. Run again on an existing
+# <dir>, it applies the patches added since and rebuilds; a patch that changed
+# or went away cannot be taken out of the tree, so then delete <dir> to fetch
+# again.
 set -euo pipefail
 
 FEX_REV=1c4f04b71a4d33091183fd7e1a2c09e6823d27fd
@@ -39,10 +42,28 @@ if [ ! -d "$dir/FEX/.git" ]; then
     git -C "$dir/FEX" checkout -q FETCH_HEAD
     git -C "$dir/FEX" submodule update -q --init --depth 1 "${SUBMODULES[@]}"
     git -C "$dir/FEX" apply "$patch"
-    for own in "$root"/native/fex/*.patch; do
-        [ -f "$own" ] && git -C "$dir/FEX" apply "$own"
-    done
+    : > "$dir/patches-applied"
 fi
+
+# cs2metal's own patches, each applied once. A tree fetched before the record
+# existed carries none of them.
+applied="$dir/patches-applied"
+[ -f "$applied" ] || : > "$applied"
+while read -r sum name; do
+    [ -n "$name" ] || continue
+    if [ "$(shasum -a 256 "$root/native/fex/$name" 2> /dev/null | cut -d' ' -f1)" != "$sum" ]; then
+        echo "fex-build: $name changed or went away since $dir was patched: delete $dir to fetch again" >&2
+        exit 1
+    fi
+done < "$applied"
+for own in "$root"/native/fex/*.patch; do
+    [ -f "$own" ] || continue
+    name="$(basename "$own")"
+    awk -v name="$name" '$2 == name { found = 1 } END { exit !found }' "$applied" && continue
+    git -C "$dir/FEX" apply "$own"
+    printf '%s  %s\n' "$(shasum -a 256 "$own" | cut -d' ' -f1)" "$name" >> "$applied"
+    echo "fex-build: applied $name"
+done
 
 # FEX looks for fmt, xxhash, and its other External libraries on the system
 # before it builds its own. With Homebrew's fmt 12 and xxhash installed it takes
@@ -60,5 +81,7 @@ if [ ! -f "$dir/build/CMakeCache.txt" ]; then
 fi
 # Every library crates/cs2metal-fex/build.rs links: FEXCore takes FEXCore_Base
 # and the External ones privately, which a static library does not build.
-ninja -C "$dir/build" FEXCore FEXCore_Base JemallocDummy fmt xxhash softfloat_3e cephes_128bit > /dev/null
+# Through CMake, so that a tree configured for another generator builds too.
+cmake --build "$dir/build" --parallel "$(sysctl -n hw.ncpu)" \
+    --target FEXCore FEXCore_Base JemallocDummy fmt xxhash softfloat_3e cephes_128bit > /dev/null
 echo "fex-build: FEXCore is built in $dir/build"
