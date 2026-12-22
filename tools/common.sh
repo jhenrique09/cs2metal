@@ -40,6 +40,10 @@ driver_manifest="$driver_dir/MoltenVK_icd.json"
 fossilize_dir="$CS2METAL_HOME/src/fossilize-pinned"
 pipelines_dir="$data_dir/pipelines"
 
+# The host keeps FEXCore's translations of the game's code from one run to the
+# next (docs/TRANSLATION_CACHE_DECISION.md), in a directory of its build here.
+translations_dir="$data_dir/translations"
+
 # Counter-Strike 2's Steam app.
 app_id=730
 # steamcmd signs in anonymously by default: the anonymous account holds a licence

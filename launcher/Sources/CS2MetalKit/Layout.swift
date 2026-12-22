@@ -47,6 +47,9 @@ public struct Layout: Sendable, Equatable {
     public var depotManifests: URL { data.appendingPathComponent("depot-manifests", isDirectory: true) }
     /// The record of the game's pipelines (docs/SHADER_CACHE_DECISION.md).
     public var pipelines: URL { data.appendingPathComponent("pipelines", isDirectory: true) }
+    /// The translations of the game's code the host keeps from one run to
+    /// the next (docs/TRANSLATION_CACHE_DECISION.md).
+    public var translations: URL { data.appendingPathComponent("translations", isDirectory: true) }
 
     /// The game's program, an x86-64 Linux executable.
     public var gameProgram: URL { game.appendingPathComponent("game/bin/linuxsteamrt64/cs2") }

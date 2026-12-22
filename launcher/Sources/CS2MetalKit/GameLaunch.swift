@@ -72,6 +72,12 @@ public enum GameLauncher {
             environment["CS2METAL_PIPELINE_LAYER"] = bundle.pipelineLayer.path
             environment["CS2METAL_PIPELINE_CACHE"] = layout.pipelines.path
         }
+        // The host keeps its translations of the game's code from one run to
+        // the next (docs/TRANSLATION_CACHE_DECISION.md). A value the app was
+        // started with stands, an empty one too: the host keeps none then.
+        if environment["CS2METAL_TRANSLATIONS"] == nil {
+            environment["CS2METAL_TRANSLATIONS"] = layout.translations.path
+        }
         // The overlay renderer is a universal library, so its arm64 half loads
         // into the native host. It finds its game by these two variables.
         if options.overlay, FileManager.default.fileExists(atPath: steam.overlayRenderer.path) {

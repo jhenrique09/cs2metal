@@ -59,8 +59,9 @@ runs, is on when `CS2METAL_TRANSLATIONS` names a directory by an absolute
 path ([decision](TRANSLATION_CACHE_DECISION.md)). The host keeps a build's
 translations in a directory named by the build, and in it one named by the
 memory order and the ratio of the time-stamp counter:
-`<directory>/<the executable's UUID>/software-order-125-3/`. The launcher does
-not set the variable yet.
+`<directory>/<the executable's UUID>/software-order-125-3/`. `run.sh` and the
+launcher's app set the variable to `~/cs2-metal/data/translations` unless the
+environment already has it; set to nothing, it keeps none.
 
 ```
 ┌ guest: x86-64 Linux code, translated by FEXCore ────────────────────────┐

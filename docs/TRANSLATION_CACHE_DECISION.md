@@ -5,12 +5,12 @@
 Accepted for the host on 22 December 2026, under the owner's instruction of
 that day to do what could be done, without the screen, of what was left of
 the long frames of a match; a translation cache was on the list put to the
-owner, with what it keeps on disk. **The launcher does not ask for it yet.**
-The client was measured with it the same day
-([measurement](TRANSLATION_CACHE_CLIENT_MEASUREMENT_2026-12-22.md)), and
-whether the launcher asks is the owner's to decide on that
-([future work](FUTURE_WORK.md)): until then the cache is on only where
-`CS2METAL_TRANSLATIONS` is set by hand.
+owner, with what it keeps on disk. The client was measured with it the same
+day ([measurement](TRANSLATION_CACHE_CLIENT_MEASUREMENT_2026-12-22.md)), and
+with that measurement before them the owner decided, also on 22 December
+2026, that **the launcher asks for it**: `run.sh` and the launcher's app set
+`CS2METAL_TRANSLATIONS` to `~/cs2-metal/data/translations` unless the
+environment already has the variable, and one set to nothing keeps none.
 
 ## Context
 

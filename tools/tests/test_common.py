@@ -37,5 +37,34 @@ class QuietlyTests(unittest.TestCase):
             self.assertEqual(line.count("hdiutil "), line.count("quietly hdiutil "), line)
 
 
+class TranslationsTests(unittest.TestCase):
+    """run.sh asks the host to keep its translations (docs/TRANSLATION_CACHE_DECISION.md)."""
+
+    def directory(self, environment: dict[str, str]) -> str:
+        # The line of run.sh itself, with common.sh's directory.
+        line = [
+            text
+            for text in (ROOT / "run.sh").read_text().splitlines()
+            if text.startswith("export CS2METAL_TRANSLATIONS=")
+        ]
+        self.assertEqual(len(line), 1)
+        done = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", f'. "{COMMON}"; {line[0]}; printf %s "$CS2METAL_TRANSLATIONS"'],
+            capture_output=True,
+            text=True,
+            check=True,
+            env={"PATH": "/usr/bin:/bin", "HOME": "/somewhere", **environment},
+        )
+        return done.stdout
+
+    def test_they_are_kept_beside_the_other_data(self) -> None:
+        self.assertEqual(self.directory({}), "/somewhere/cs2-metal/data/translations")
+
+    def test_the_environment_says_where_or_not_at_all(self) -> None:
+        self.assertEqual(self.directory({"CS2METAL_TRANSLATIONS": "/elsewhere"}), "/elsewhere")
+        # Set to nothing, the host keeps none.
+        self.assertEqual(self.directory({"CS2METAL_TRANSLATIONS": ""}), "")
+
+
 if __name__ == "__main__":
     unittest.main()

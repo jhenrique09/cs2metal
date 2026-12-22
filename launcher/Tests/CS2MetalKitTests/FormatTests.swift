@@ -406,6 +406,19 @@ struct LaunchTests {
         #expect(off.environment["CS2METAL_ASYNC_PIPELINES"] == "0")
     }
 
+    @Test func translationsAreKeptUnlessTheEnvironmentSaysWhereOrNot() {
+        let kept = GameLauncher.plan(bundle: bundle, layout: layout, steam: steam, options: LaunchOptions(), base: [:])
+        #expect(kept.environment["CS2METAL_TRANSLATIONS"] == layout.translations.path)
+        #expect(layout.translations.path.hasSuffix("/data/translations"))
+        let elsewhere = GameLauncher.plan(bundle: bundle, layout: layout, steam: steam, options: LaunchOptions(),
+                                          base: ["CS2METAL_TRANSLATIONS": "/elsewhere"])
+        #expect(elsewhere.environment["CS2METAL_TRANSLATIONS"] == "/elsewhere")
+        // Set to nothing, the host keeps none.
+        let none = GameLauncher.plan(bundle: bundle, layout: layout, steam: steam, options: LaunchOptions(),
+                                     base: ["CS2METAL_TRANSLATIONS": ""])
+        #expect(none.environment["CS2METAL_TRANSLATIONS"] == "")
+    }
+
     @Test func aBackgroundStartIsNotBroughtForward() {
         let tour = GameLauncher.plan(bundle: bundle, layout: layout, steam: steam,
                                      options: LaunchOptions(online: false, background: true), base: [:])
