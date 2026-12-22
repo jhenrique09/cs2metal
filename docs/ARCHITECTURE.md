@@ -182,7 +182,12 @@ whatever needs more, and every call while `CS2METAL_TRACE` or
   program's sleep of 16 ms ended 2.7 ms late before and 23 microseconds late
   after, in the median of forty; a `futex` wait of 8 ms, 829 and 39; an
   `epoll_wait` of 8 ms, 827 and 50. `poll`, whose timeout is whole
-  milliseconds, is left as it is.
+  milliseconds, is left as it is. An `epoll_wait` first asks its kqueue what
+  is ready through `kevent64` with `KEVENT_FLAG_IMMEDIATE`, and waits only when
+  nothing is and the timeout is not zero: a `kevent` with a timeout of zero
+  takes 11 microseconds where that scan takes half of one, and
+  the game asks a dozen times a frame
+  ([measurement](EPOLL_POLL_MEASUREMENT_2026-12-22.md)).
 - Memory: `mmap`, `munmap`, `mprotect`, `brk`, and `madvise`, with T-001 at executable
   file mappings.
 - Linux-only files and calls the game reads are synthesized: `/proc/self/exe`,

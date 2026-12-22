@@ -5,6 +5,14 @@
 //! `EV_CLEAR` and `EPOLLONESHOT` `EV_ONESHOT`. `epoll_wait` gathers the kqueue
 //! events of each descriptor into one Linux `struct epoll_event`, which on x86-64
 //! is packed: a 32-bit mask, then the 64-bit user data, 12 bytes in all.
+//!
+//! The kqueue is driven through `kevent64`, for its `KEVENT_FLAG_IMMEDIATE`:
+//! a scan that takes what is ready and never waits. A timeout of zero is not
+//! that on macOS: with nothing ready it costs what a wait that ends at once
+//! does, 11 microseconds where the immediate scan takes half of one, and the
+//! game asks an epoll descriptor a dozen times a frame whether anything is
+//! ready (`docs/EPOLL_POLL_MEASUREMENT_2026-12-22.md`). A kqueue takes the
+//! events of one `kevent` variant only, so the registrations use it too.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -47,14 +55,19 @@ pub(crate) fn create(flags: u64) -> i64 {
     i64::from(kq)
 }
 
-fn change(fd: i32, filter: i16, flags: u16) -> libc::kevent {
-    libc::kevent {
-        ident: fd as usize,
+/// `KEVENT_FLAG_IMMEDIATE` of `<sys/event.h>`: the scan returns what is ready
+/// now and does not wait.
+const IMMEDIATE: libc::c_uint = 0x1;
+
+fn change(fd: i32, filter: i16, flags: u16) -> libc::kevent64_s {
+    libc::kevent64_s {
+        ident: fd as u64,
         filter,
         flags,
         fflags: 0,
         data: 0,
-        udata: std::ptr::null_mut(),
+        udata: 0,
+        ext: [0, 0],
     }
 }
 
@@ -83,7 +96,8 @@ fn apply(kq: i32, fd: i32, mask: Option<u32>) -> i64 {
     for c in &changes {
         // SAFETY: one change, no events out. Deleting a filter that was never added
         // fails with ENOENT, which is expected here and ignored.
-        let status = unsafe { libc::kevent(kq, c, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+        let status =
+            unsafe { libc::kevent64(kq, c, 1, std::ptr::null_mut(), 0, 0, std::ptr::null()) };
         if status < 0 && c.flags & libc::EV_DELETE == 0 {
             return result(-1);
         }
@@ -135,6 +149,28 @@ pub(crate) fn ctl(epfd: i64, op: u64, fd: i64, event: u64) -> i64 {
     }
 }
 
+/// One scan of the kqueue's events into `out`: with [`IMMEDIATE`], what is
+/// ready now; without, a wait of `wait`, or for ever if it is null.
+fn scan(
+    kq: i32,
+    out: &mut [libc::kevent64_s],
+    flags: libc::c_uint,
+    wait: *const libc::timespec,
+) -> i32 {
+    // SAFETY: out has room for the events asked for; no changes are passed.
+    unsafe {
+        libc::kevent64(
+            kq,
+            std::ptr::null(),
+            0,
+            out.as_mut_ptr(),
+            out.len() as i32,
+            flags,
+            wait,
+        )
+    }
+}
+
 /// `epoll_wait(epfd, events, maxevents, timeout)`, timeout in milliseconds.
 pub(crate) fn wait(epfd: i64, events: u64, max: u64, timeout: i64) -> i64 {
     let epfd = epfd as i32;
@@ -142,7 +178,13 @@ pub(crate) fn wait(epfd: i64, events: u64, max: u64, timeout: i64) -> i64 {
         return EINVAL;
     }
     let max = max.min(1024) as usize;
-    let mut out: Vec<libc::kevent> = vec![change(0, 0, 0); max * 2];
+    let mut out: Vec<libc::kevent64_s> = vec![change(0, 0, 0); max * 2];
+    // What is ready now, which is all a timeout of zero asks for and all any
+    // other needs when something is.
+    let ready = scan(epfd, &mut out, IMMEDIATE, std::ptr::null());
+    if ready != 0 || timeout == 0 {
+        return report(epfd, &out, ready, events, max);
+    }
     // The wait ends at this instant of the monotonic clock: macOS ends a
     // timeout an eighth late (`clock::Late`), so each wait asks for what, with
     // that lateness, comes to the time left, and one that times out with time
@@ -161,21 +203,18 @@ pub(crate) fn wait(epfd: i64, events: u64, max: u64, timeout: i64) -> i64 {
         } else {
             std::ptr::null()
         };
-        // SAFETY: out has room for the requested events; no changes are passed.
-        let n = unsafe {
-            libc::kevent(
-                epfd,
-                std::ptr::null(),
-                0,
-                out.as_mut_ptr(),
-                out.len() as i32,
-                wait,
-            )
-        };
+        let n = scan(epfd, &mut out, 0, wait);
         if n != 0 || left.is_none_or(|left| left == 0) {
             break n;
         }
     };
+    report(epfd, &out, n, events, max)
+}
+
+/// Writes the `n` kqueue events of `out` at `events` as Linux's, one per
+/// descriptor and at most `max`, and returns their number; `n` below zero is
+/// the scan's failure, reported from `errno`.
+fn report(epfd: i32, out: &[libc::kevent64_s], n: i32, events: u64, max: usize) -> i64 {
     if n < 0 {
         return result(-1);
     }
@@ -260,6 +299,43 @@ mod tests {
         assert_eq!(wait(epfd, events.as_mut_ptr() as u64, 4, 0), 0);
         close(epfd);
         assert!(start.elapsed() < std::time::Duration::from_millis(5));
+    }
+
+    /// The game asks an epoll descriptor whether anything is ready a dozen
+    /// times a frame. The answer must not cost a wait, as `kevent` with a
+    /// timeout of zero does when nothing is ready: 11 microseconds on macOS 27.
+    #[test]
+    fn asking_what_is_ready_does_not_wait() {
+        crate::threads::raise_this_thread();
+        let ep = create(0);
+        assert!(ep >= 0);
+        let mut fds = [0i32; 2];
+        // SAFETY: pipe writes two descriptors.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let mut event = [0u8; 12];
+        event[..4].copy_from_slice(&EPOLLIN.to_le_bytes());
+        assert_eq!(
+            ctl(ep, CTL_ADD, i64::from(fds[0]), event.as_ptr() as u64),
+            0
+        );
+        let mut out = [0u8; 48];
+        // The least of many: another thread's work can make any one long.
+        let least = (0..2000)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                assert_eq!(wait(ep, out.as_mut_ptr() as u64, 4, 0), 0);
+                start.elapsed()
+            })
+            .min()
+            .expect("2000 tries");
+        assert!(least < std::time::Duration::from_micros(4), "{least:?}");
+        close(ep);
+        // SAFETY: the test's own descriptors.
+        unsafe {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+            libc::close(ep as i32);
+        }
     }
 
     #[test]
