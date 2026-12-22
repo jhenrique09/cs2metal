@@ -296,6 +296,20 @@ glibc source. Two things outside it are left: the game's own settings in Steam's
   pull. Setting AirDrop to "No One" in System Settings ended it here: AWDL went
   idle, 3 answers in 400 took over 20 ms, and the owner played without the
   pull. A network cable takes the radio out of the path altogether.
+- **Online, the server drops you about ninety seconds into a match, saying that
+  Steam is needed to join one.** Quit Steam altogether, open it again, and start
+  the game. Seen on the owner's M1 Max on 22 December 2026: both matches of two
+  sessions ended 91 and 92 seconds after connecting, with Steam signed in and
+  its connection up throughout. Steam's own log, `gameprocess_log.txt` under
+  `~/Library/Application Support/Steam/logs`, records a change of game server
+  for app 730 each time the game joins or leaves one, offline in a practice map
+  too. It had recorded none since a game process hung in a map that night and a
+  second one was started before the first was killed: about 250 starts, of
+  builds from before and after, left no such line, and the first start after
+  Steam was restarted left both. That the drop follows from the missing record
+  is INFERRED: the matches that worked, on 15 and 21 December, have the line.
+  `run.sh` refuses to start beside a running game; a hung one should be ended
+  before the next start.
 - **To report a problem**, attach the session's log from `~/cs2-metal/logs/`, taken
   with `CS2METAL_SDL_TRACE=1 CS2METAL_VULKAN_TRACE=1` if it concerns input, sound,
   or frame pacing. The game's own console log of a session is kept there too, as
