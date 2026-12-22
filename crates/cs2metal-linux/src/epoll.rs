@@ -303,7 +303,11 @@ mod tests {
 
     /// The game asks an epoll descriptor whether anything is ready a dozen
     /// times a frame. The answer must not cost a wait, as `kevent` with a
-    /// timeout of zero does when nothing is ready: 11 microseconds on macOS 27.
+    /// timeout of zero does when nothing is ready: 11 microseconds on macOS 27
+    /// on an M1 Max, where the answer takes under one. The bound is the
+    /// machine's own, that same `kevent` asked here: a time in microseconds
+    /// held on the Mac it was measured on and not on a virtual one, where
+    /// every system call costs more.
     #[test]
     fn asking_what_is_ready_does_not_wait() {
         crate::threads::raise_this_thread();
@@ -318,17 +322,45 @@ mod tests {
             ctl(ep, CTL_ADD, i64::from(fds[0]), event.as_ptr() as u64),
             0
         );
-        let mut out = [0u8; 48];
         // The least of many: another thread's work can make any one long.
-        let least = (0..2000)
-            .map(|_| {
-                let start = std::time::Instant::now();
-                assert_eq!(wait(ep, out.as_mut_ptr() as u64, 4, 0), 0);
-                start.elapsed()
-            })
-            .min()
-            .expect("2000 tries");
-        assert!(least < std::time::Duration::from_micros(4), "{least:?}");
+        fn least(mut ask: impl FnMut()) -> std::time::Duration {
+            (0..2000)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    ask();
+                    start.elapsed()
+                })
+                .min()
+                .expect("2000 tries")
+        }
+        let mut out = [0u8; 48];
+        let answered = least(|| assert_eq!(wait(ep, out.as_mut_ptr() as u64, 4, 0), 0));
+        // What the host asked before: a wait that ends at once.
+        let none = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        let mut found = [change(0, 0, 0); 4];
+        let waited = least(|| {
+            // SAFETY: the test's own kqueue, with room for the four events
+            // asked for and a timeout that outlives the call.
+            let n = unsafe {
+                libc::kevent64(
+                    ep as i32,
+                    std::ptr::null(),
+                    0,
+                    found.as_mut_ptr(),
+                    4,
+                    0,
+                    &none,
+                )
+            };
+            assert_eq!(n, 0);
+        });
+        assert!(
+            answered < waited,
+            "{answered:?} to answer, {waited:?} for a wait that ends at once"
+        );
         close(ep);
         // SAFETY: the test's own descriptors.
         unsafe {
