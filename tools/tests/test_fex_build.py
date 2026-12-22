@@ -175,5 +175,16 @@ class TimeStampCounterTests(unittest.TestCase):
         self.assertNotIn("OffsetAddr = (uint64_t)", frontend)
 
 
+class CounterTests(unittest.TestCase):
+    def test_the_counters_are_written_where_the_variable_says(self) -> None:
+        # A measurement of what FEXCore compiles cites this variable; the
+        # document that lists the diagnostics must know it.
+        frontend = (PATCHES / "frontend.cpp").read_text()
+        self.assertIn('getenv("CS2METAL_FEX_STATS")', frontend)
+        self.assertIn("t->fex->ThreadStats = stats;", frontend)
+        doc = (REPO / "docs" / "NATIVE_HOST.md").read_text()
+        self.assertIn("| `CS2METAL_FEX_STATS=<file>` |", doc)
+
+
 if __name__ == "__main__":
     unittest.main()

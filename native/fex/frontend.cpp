@@ -35,6 +35,7 @@
 #include <FEXCore/HLE/SyscallHandler.h>
 #include <FEXCore/Utils/ArchHelpers/Arm64.h>
 #include <FEXCore/Utils/LogManager.h>
+#include <FEXCore/Utils/SHMStats.h>
 #include <FEXCore/Utils/Threads.h>
 
 #include <cstdio>
@@ -284,11 +285,62 @@ void hardware_tso_for_this_thread() {
     }
 }
 
+// ---- FEXCore's counters ----
+//
+// CS2METAL_FEX_STATS=<file>: what FEXCore compiled and what its disk cache
+// answered, summed over the guest threads, a line every two seconds:
+//   <seconds since the start> compiled <blocks> in <ms> ms, <ms> on the
+//   busiest thread; cache <hits> hits, <misses> misses, <ms> ms of lookups
+// The time of compiling counts the lookups and the loads of cached blocks,
+// as FEXCore counts it. FEXCore's errors go to the file too: a guest may close
+// the standard error, as the dedicated server does.
+
+FILE *g_stats_file;
+std::mutex g_stats_lock;
+std::vector<FEXCore::SHMStats::ThreadStats *> g_stats;
+// What the threads that ended had counted: compile time, the most of it on
+// one thread, blocks, hits, misses, lookup time.
+uint64_t g_stats_gone[6];
+
+void *fex_stats(void *) {
+    uint64_t hz;
+    __asm__("mrs %0, cntfrq_el0" : "=r"(hz));
+    const double ms = 1000.0 / (double)(hz ? hz : 1);
+    const uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    for (;;) {
+        usleep(2'000'000);
+        uint64_t sum[6];
+        {
+            std::scoped_lock lk(g_stats_lock);
+            memcpy(sum, g_stats_gone, sizeof sum);
+            for (const auto *s : g_stats) {
+                sum[0] += s->AccumulatedJITTime;
+                sum[1] = std::max(sum[1], s->AccumulatedJITTime);
+                sum[2] += s->AccumulatedJITCount;
+                sum[3] += s->AccumulatedDiskCacheHitCount;
+                sum[4] += s->AccumulatedDiskCacheMissCount;
+                sum[5] += s->AccumulatedDiskCacheLookupTime;
+            }
+        }
+        fprintf(g_stats_file, "%.1f compiled %llu in %.0f ms, %.0f on the busiest thread; cache %llu hits, %llu misses, %.0f ms of lookups\n",
+                (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1e9, (unsigned long long)sum[2], (double)sum[0] * ms,
+                (double)sum[1] * ms, (unsigned long long)sum[3], (unsigned long long)sum[4], (double)sum[5] * ms);
+        fflush(g_stats_file);
+    }
+    return nullptr;
+}
+
 // The thread that calls it is the one that runs the new FEXCore thread.
 Thread *new_thread() {
     hardware_tso_for_this_thread();
     auto *t = new Thread {};
     t->fex = g_ctx->CreateThread();
+    if (g_stats_file) {
+        auto *stats = new FEXCore::SHMStats::ThreadStats {};
+        t->fex->ThreadStats = stats;
+        std::scoped_lock lk(g_stats_lock);
+        g_stats.push_back(stats);
+    }
     t->callret = (uint8_t *)mmap(nullptr, CALLRET_SIZE + 2 * CALLRET_GUARD, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (t->callret == MAP_FAILED) {
         fprintf(stderr, "cs2metal: fatal: no memory for FEXCore's call stack\n");
@@ -314,7 +366,19 @@ void destroy_thread(Thread *t) {
         std::scoped_lock lk(g_threads_lock);
         std::erase(g_threads, t);
     }
+    auto *stats = t->fex->ThreadStats;
     g_ctx->DestroyThread(t->fex);
+    if (stats) {
+        std::scoped_lock lk(g_stats_lock);
+        std::erase(g_stats, stats);
+        g_stats_gone[0] += stats->AccumulatedJITTime;
+        g_stats_gone[1] = std::max(g_stats_gone[1], stats->AccumulatedJITTime);
+        g_stats_gone[2] += stats->AccumulatedJITCount;
+        g_stats_gone[3] += stats->AccumulatedDiskCacheHitCount;
+        g_stats_gone[4] += stats->AccumulatedDiskCacheMissCount;
+        g_stats_gone[5] += stats->AccumulatedDiskCacheLookupTime;
+        delete stats;
+    }
     munmap(t->callret, CALLRET_SIZE + 2 * CALLRET_GUARD);
     delete t;
 }
@@ -744,6 +808,10 @@ int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host, uint32_t tsc
     LogMan::Throw::InstallHandler([](const char *m) { fprintf(stderr, "cs2metal: FEXCore: %s\n", m); });
     LogMan::Msg::InstallHandler([](LogMan::DebugLevels level, const char *m) {
         if (level <= LogMan::ERROR || getenv("CS2METAL_FEX_LOG")) fprintf(stderr, "cs2metal: FEXCore: %s\n", m);
+        if (level <= LogMan::ERROR && g_stats_file) {
+            fprintf(g_stats_file, "FEXCore: %s\n", m);
+            fflush(g_stats_file);
+        }
     });
     g_syscall = syscall;
     g_hostcall = host;
@@ -775,6 +843,10 @@ int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host, uint32_t tsc
     FEXCore::Config::Set(FEXCore::Config::CONFIG_IS64BIT_MODE, "1");
     FEXCore::Config::Set(FEXCore::Config::CONFIG_INTERPRETER_INSTALLED, "0");
     tsc_timer(tsc_numer, tsc_denom);
+    if (const char *stats = getenv("CS2METAL_FEX_STATS"); stats && *stats) {
+        g_stats_file = fopen(stats, "w");
+        if (!g_stats_file) fprintf(stderr, "cs2metal: FEXCore's counters are not written: cannot open %s\n", stats);
+    }
 
     void *stubs = mmap(nullptr, STUB_PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (stubs == MAP_FAILED) return -1;
@@ -807,6 +879,11 @@ int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host, uint32_t tsc
     pthread_t watch;
     pthread_create(&watch, nullptr, align_watch, nullptr);
     pthread_detach(watch);
+    if (g_stats_file) {
+        pthread_t stats;
+        pthread_create(&stats, nullptr, fex_stats, nullptr);
+        pthread_detach(stats);
+    }
     if (const char *profile = getenv("CS2METAL_GUEST_PROFILE"); profile && *profile) {
         pthread_t sampler;
         pthread_create(&sampler, nullptr, guest_profile, (void *)profile);
