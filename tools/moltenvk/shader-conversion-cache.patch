@@ -1,0 +1,308 @@
+Keeps each conversion of SPIR-V to MSL in a file, and reads the file in a
+later run where MoltenVK converted the shader again.
+MoltenVK converts a shader's SPIR-V to Metal Shading Language with SPIRV-Cross
+when a pipeline that uses it is created, and keeps the result only in a
+VkPipelineCache. A pipeline created without one is converted again in every
+run, and the game's pipelines are created that way: the host creates them on
+its own threads, several at a time, and a VkPipelineCache holds one lock across
+the conversion and the compilation (docs/ASYNC_PIPELINES_DECISION.md). Metal
+keeps the compiled library from run to run, so the conversion is what is left
+of creating a pipeline the Mac has seen before: about 5 ms on average and up to
+64 ms, some 550 times in a session with one match, and the thread of the game
+that needs the pipeline waits for it
+(docs/SHADER_CONVERSION_CACHE_MEASUREMENT_2026-12-22.md).
+
+With MVK_CONFIG_SHADER_CONVERSION_CACHE_DIR in the environment naming a
+directory by an absolute path, a conversion is written to a file there and read
+from it the next time, in this run or another. A file is named by the hash and
+size of the SPIR-V and by the SHA-256 digest of the conversion's configuration,
+and holds that digest, which inputs, outputs and resources the shader uses (what
+a conversion leaves in the configuration), the conversion's result, and the MSL
+compressed. It is read only when it is whole and its digest is the
+configuration's; anything else is a conversion, as before. A file is written
+under a name of the writing thread's own and renamed, so that a reader, in this
+process or another, finds a whole file or none.
+
+A conversion is the work of the converter the library was built with, so the
+files are kept in a subdirectory named by the UUID the linker gave the library,
+and the subdirectories of other builds are removed when the directory is first
+used. Without the variable nothing is read or written. Shader dumps and debug
+logging want the conversion itself and skip the files.
+
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+index 47bbd4f..6fb010c 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm
+@@ -27,6 +27,13 @@
+ #include "mvk_datatypes.hpp"
+ #include <sys/stat.h>
+ #include <sstream>
++#include <fstream>
++#include <thread>
++#include <dirent.h>
++#include <dlfcn.h>
++#include <unistd.h>
++#include <mach-o/loader.h>
++#include <CommonCrypto/CommonDigest.h>
+ 
+ #ifndef MVK_USE_CEREAL
+ #define MVK_USE_CEREAL (1)
+@@ -3004,6 +3011,198 @@ void serialize(Archive & archive, MVKCompressor<C>& comp) {
+ }
+ 
+ 
++#pragma mark Shader conversions kept in files
++
++#if MVK_USE_CEREAL
++
++// At both ends of a file: one cut short fails to read the second.
++static const uint32_t kMVKShaderConversionFileMagic = 0x4C534D43;
++
++// The UUID the linker gave this library, in hex, or empty. A conversion is the work of
++// the converter this library was built with, so each build keeps its own.
++static string mvkLibraryUUID() {
++	Dl_info info;
++	if ( !dladdr((const void*)&mvkLibraryUUID, &info) || !info.dli_fbase ) { return ""; }
++	auto* hdr = (const mach_header_64*)info.dli_fbase;
++	if (hdr->magic != MH_MAGIC_64) { return ""; }
++	auto* cmd = (const load_command*)(hdr + 1);
++	for (uint32_t i = 0; i < hdr->ncmds; i++) {
++		if (cmd->cmd == LC_UUID) {
++			char hex[2 * 16 + 1];
++			const uint8_t* uuid = ((const uuid_command*)cmd)->uuid;
++			for (int b = 0; b < 16; b++) { snprintf(hex + 2 * b, 3, "%02x", uuid[b]); }
++			return hex;
++		}
++		cmd = (const load_command*)((const char*)cmd + cmd->cmdsize);
++	}
++	return "";
++}
++
++static bool mvkIsLibraryUUID(const char* name) {
++	size_t len = strlen(name);
++	if (len != 32) { return false; }
++	for (size_t i = 0; i < len; i++) {
++		if ( !((name[i] >= '0' && name[i] <= '9') || (name[i] >= 'a' && name[i] <= 'f')) ) { return false; }
++	}
++	return true;
++}
++
++// Removes what other builds of this library kept under the directory: the files of
++// each directory named as a UUID that is not this build's, then the directory.
++static void mvkRemoveOtherShaderConversions(string parent, string current) {
++	vector<string> others;
++	if (DIR* dir = opendir(parent.c_str())) {
++		while (dirent* entry = readdir(dir)) {
++			if (entry->d_type == DT_DIR && mvkIsLibraryUUID(entry->d_name) && current != entry->d_name) {
++				others.push_back(parent + "/" + entry->d_name);
++			}
++		}
++		closedir(dir);
++	}
++	for (auto& other : others) {
++		if (DIR* dir = opendir(other.c_str())) {
++			while (dirent* entry = readdir(dir)) {
++				if (entry->d_type == DT_REG) { unlink((other + "/" + entry->d_name).c_str()); }
++			}
++			closedir(dir);
++		}
++		rmdir(other.c_str());
++	}
++}
++
++// The directory this build keeps its conversions in, or empty to keep none.
++static const string& mvkShaderConversionDir() {
++	static const string conversionDir = []{
++		const char* parent = getenv("MVK_CONFIG_SHADER_CONVERSION_CACHE_DIR");
++		string uuid = mvkLibraryUUID();
++		if ( !(parent && parent[0] == '/') || uuid.empty() ) { return string(); }
++		mkdir(parent, 0755);
++		string dir = string(parent) + "/" + uuid;
++		if (mkdir(dir.c_str(), 0755) != 0 && errno != EEXIST) { return string(); }
++		thread(mvkRemoveOtherShaderConversions, string(parent), uuid).detach();
++		return dir;
++	}();
++	return conversionDir;
++}
++
++bool mvkShaderConversionCacheKey(const MVKShaderModuleKey& smKey,
++								 SPIRVToMSLConversionConfiguration& shaderConfig,
++								 string& configDigest,
++								 string& path) {
++	const string& dir = mvkShaderConversionDir();
++	if (dir.empty()) { return false; }
++	string configBytes;
++	try {
++		ostringstream out;
++		{
++			cereal::BinaryOutputArchive writer(out);
++			writer(shaderConfig);
++		}
++		configBytes = out.str();
++	} catch (std::exception& ex) {
++		return false;
++	}
++	// The configuration runs to tens of kilobytes; its digest stands for it.
++	uint8_t digest[CC_SHA256_DIGEST_LENGTH];
++	CC_SHA256(configBytes.data(), (CC_LONG)configBytes.size(), digest);
++	char hex[2 * CC_SHA256_DIGEST_LENGTH + 1];
++	for (int b = 0; b < CC_SHA256_DIGEST_LENGTH; b++) { snprintf(hex + 2 * b, 3, "%02x", digest[b]); }
++	configDigest = hex;
++	char name[64];
++	snprintf(name, sizeof(name), "/%016zx-%zx-", smKey.codeHash, smKey.codeSize);
++	path = dir + name + configDigest.substr(0, 32);
++	return true;
++}
++
++bool mvkShaderConversionCacheLoad(const string& path,
++								  const string& configDigest,
++								  SPIRVToMSLConversionConfiguration& shaderConfig,
++								  SPIRVToMSLConversionResult& conversionResult) {
++	ifstream in(path, ios::binary);
++	if ( !in ) { return false; }
++	try {
++		cereal::BinaryInputArchive reader(in);
++		uint32_t magic = 0;
++		string keptDigest;
++		vector<uint8_t> inputsUsed, outputsUsed, resourcesUsed;
++		SPIRVToMSLConversionResultInfo resultInfo;
++		MVKCompressor<string> compressedMSL;
++
++		reader(magic);
++		if (magic != kMVKShaderConversionFileMagic) { return false; }
++		reader(keptDigest);
++		if (keptDigest != configDigest) { return false; }
++		reader(inputsUsed, outputsUsed, resourcesUsed, resultInfo, compressedMSL);
++		magic = 0;
++		reader(magic);
++		if (magic != kMVKShaderConversionFileMagic) { return false; }
++		if (inputsUsed.size() != shaderConfig.shaderInputs.size() ||
++			outputsUsed.size() != shaderConfig.shaderOutputs.size() ||
++			resourcesUsed.size() != shaderConfig.resourceBindings.size()) { return false; }
++
++		string msl;
++		compressedMSL.decompress(msl);
++		if (msl.empty()) { return false; }
++
++		// What a conversion leaves in the configuration: which of these the shader uses.
++		for (size_t i = 0; i < inputsUsed.size(); i++) { shaderConfig.shaderInputs[i].outIsUsedByShader = inputsUsed[i] != 0; }
++		for (size_t i = 0; i < outputsUsed.size(); i++) { shaderConfig.shaderOutputs[i].outIsUsedByShader = outputsUsed[i] != 0; }
++		for (size_t i = 0; i < resourcesUsed.size(); i++) { shaderConfig.resourceBindings[i].outIsUsedByShader = resourcesUsed[i] != 0; }
++		conversionResult.resultInfo = resultInfo;
++		conversionResult.msl = std::move(msl);
++		return true;
++	} catch (std::exception& ex) {
++		return false;
++	}
++}
++
++void mvkShaderConversionCacheStore(const string& path,
++								   const string& configDigest,
++								   SPIRVToMSLConversionConfiguration& shaderConfig,
++								   SPIRVToMSLConversionResult& conversionResult) {
++	try {
++		vector<uint8_t> inputsUsed, outputsUsed, resourcesUsed;
++		for (auto& si : shaderConfig.shaderInputs) { inputsUsed.push_back(si.outIsUsedByShader); }
++		for (auto& so : shaderConfig.shaderOutputs) { outputsUsed.push_back(so.outIsUsedByShader); }
++		for (auto& rb : shaderConfig.resourceBindings) { resourcesUsed.push_back(rb.outIsUsedByShader); }
++		MVKCompressor<string> compressedMSL;
++		compressedMSL.compress(conversionResult.msl, MVK_CONFIG_COMPRESSION_ALGORITHM_LZFSE);
++		ostringstream out;
++		{
++			cereal::BinaryOutputArchive writer(out);
++			uint32_t magic = kMVKShaderConversionFileMagic;
++			string keptDigest = configDigest;
++			writer(magic, keptDigest, inputsUsed, outputsUsed, resourcesUsed, conversionResult.resultInfo, compressedMSL, magic);
++		}
++		string data = out.str();
++
++		// Written under a name of this thread's own, then given its name at once:
++		// another thread or process reads a whole file or none.
++		char suffix[64];
++		snprintf(suffix, sizeof(suffix), ".%d-%p.tmp", (int)getpid(), (void*)pthread_self());
++		string tmp = path + suffix;
++		bool written = false;
++		{
++			ofstream file(tmp, ios::binary | ios::trunc);
++			file.write(data.data(), data.size());
++			file.flush();
++			written = file.good();
++		}
++		if ( !written || rename(tmp.c_str(), path.c_str()) != 0 ) { unlink(tmp.c_str()); }
++	} catch (std::exception& ex) {
++		// Nothing is kept; the conversion is made again next time.
++	}
++}
++
++#else
++
++bool mvkShaderConversionCacheKey(const MVKShaderModuleKey&, SPIRVToMSLConversionConfiguration&, string&, string&) { return false; }
++bool mvkShaderConversionCacheLoad(const string&, const string&, SPIRVToMSLConversionConfiguration&, SPIRVToMSLConversionResult&) { return false; }
++void mvkShaderConversionCacheStore(const string&, const string&, SPIRVToMSLConversionConfiguration&, SPIRVToMSLConversionResult&) {}
++
++#endif
++
++
+ #pragma mark Construction
+ 
+ MVKPipelineCache::MVKPipelineCache(MVKDevice* device, const VkPipelineCacheCreateInfo* pCreateInfo) :
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.h b/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.h
+index c5b7499..a9a76b9 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.h
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.h
+@@ -225,6 +225,29 @@ typedef struct MVKShaderModuleKey {
+ 	MVKShaderModuleKey() :  MVKShaderModuleKey(0, 0) {}
+ } MVKShaderModuleKey;
+ 
++/**
++ * Conversions of SPIR-V to MSL kept in files from one run to the next, under the
++ * directory MVK_CONFIG_SHADER_CONVERSION_CACHE_DIR names (MVKPipeline.mm).
++ *
++ * mvkShaderConversionCacheKey() gives the file a conversion of this code with this
++ * configuration is kept in, and the digest of the configuration the file must hold,
++ * or returns false when none are kept. mvkShaderConversionCacheLoad() fills the result
++ * and marks what the shader uses in the configuration, as the conversion would, or
++ * returns false.
++ */
++bool mvkShaderConversionCacheKey(const MVKShaderModuleKey& smKey,
++								 mvk::SPIRVToMSLConversionConfiguration& shaderConfig,
++								 std::string& configDigest,
++								 std::string& path);
++bool mvkShaderConversionCacheLoad(const std::string& path,
++								  const std::string& configDigest,
++								  mvk::SPIRVToMSLConversionConfiguration& shaderConfig,
++								  mvk::SPIRVToMSLConversionResult& conversionResult);
++void mvkShaderConversionCacheStore(const std::string& path,
++								   const std::string& configDigest,
++								   mvk::SPIRVToMSLConversionConfiguration& shaderConfig,
++								   mvk::SPIRVToMSLConversionResult& conversionResult);
++
+ /**
+  * Hash structure implementation for MVKShaderModuleKey in std namespace,
+  * so MVKShaderModuleKey can be used as a key in a std::map and std::unordered_map.
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.mm b/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.mm
+index 3aa44a4..6ee4757 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.mm
+@@ -421,11 +421,20 @@ static uint32_t getWorkgroupDimensionSize(const SPIRVWorkgroupSizeDimension& wgD
+ 	bool shouldLogCode = mvkCfg.debugMode;
+ 	bool shouldLogEstimatedGLSL = shouldLogCode && mvkCfg.shaderLogEstimatedGLSL;
+ 
++	const char* dumpDir = getMVKConfig().shaderDumpDir;
++
++	// A conversion kept in a file by an earlier run is read instead of made again.
++	// Logging and dumping want the conversion itself.
++	std::string keptDigest, keptPath;
++	bool isKept = !shouldLogCode && !(dumpDir && *dumpDir) && mvkShaderConversionCacheKey(_key, *pShaderConfig, keptDigest, keptPath);
++	if (isKept && mvkShaderConversionCacheLoad(keptPath, keptDigest, *pShaderConfig, conversionResult)) { return true; }
++
+ 	uint64_t startTime = getPerformanceTimestamp();
+ 	bool wasConverted = _spvConverter.convert(*pShaderConfig, conversionResult, shouldLogCode, shouldLogCode, shouldLogEstimatedGLSL);
+ 	addPerformanceInterval(getPerformanceStats().shaderCompilation.spirvToMSL, startTime);
+ 
+-	const char* dumpDir = getMVKConfig().shaderDumpDir;
++	if (isKept && wasConverted) { mvkShaderConversionCacheStore(keptPath, keptDigest, *pShaderConfig, conversionResult); }
++
+ 	if (dumpDir && *dumpDir) {
+ 		char path[PATH_MAX];
+ 		const char* type;

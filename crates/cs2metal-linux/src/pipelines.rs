@@ -17,13 +17,37 @@
 //! layer where to write. Each session appends what is new to a file of its own
 //! (`cs2.<hash>.<n>.foz`) beside the database the launcher merged them into
 //! (`cs2.<hash>.foz`), which the layer reads to skip what is known.
+//!
+//! The same directory holds what the driver keeps of its own work: its
+//! conversions of the game's shaders to Metal's shading language, in
+//! `conversions` (docs/SHADER_CONVERSION_CACHE_DECISION.md). They need no
+//! layer, only `CS2METAL_PIPELINE_CACHE`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The layer's name, as its manifest declares it.
 pub(crate) const LAYER: &str = "VK_LAYER_fossilize";
 /// The name the database files start with, in the database directory.
 pub(crate) const PREFIX: &str = "cs2";
+/// The directory of the driver's shader conversions, in the database
+/// directory.
+pub(crate) const CONVERSIONS: &str = "conversions";
+/// The variable that names that directory to the driver
+/// (`tools/moltenvk/shader-conversion-cache.patch`).
+pub(crate) const CONVERSIONS_VARIABLE: &str = "MVK_CONFIG_SHADER_CONVERSION_CACHE_DIR";
+
+/// Where the driver is to keep its conversions of shaders, or `None` to leave
+/// its environment as it is: `cache` is `CS2METAL_PIPELINE_CACHE`, and `set`
+/// whether the environment names a directory to the driver already. What is
+/// set stands, and set to nothing it keeps no conversions; the driver takes an
+/// absolute path only.
+pub(crate) fn conversions_dir(cache: Option<&str>, set: bool) -> Option<PathBuf> {
+    if set {
+        return None;
+    }
+    let cache = Path::new(cache.filter(|c| !c.is_empty())?);
+    cache.is_absolute().then(|| cache.join(CONVERSIONS))
+}
 
 /// What the environment must hold for the loader to run the capture layer, or
 /// why it will not: `layer` and `cache` are the two variables' values, `get`
@@ -79,6 +103,20 @@ pub(crate) fn prepare() {
 fn prepare_once() {
     let layer = std::env::var("CS2METAL_PIPELINE_LAYER").ok();
     let cache = std::env::var("CS2METAL_PIPELINE_CACHE").ok();
+    // Apart from the recording: the driver's files are each written whole and
+    // need neither the layer nor the record's lock.
+    let set = std::env::var_os(CONVERSIONS_VARIABLE).is_some();
+    if let Some(dir) = conversions_dir(cache.as_deref(), set) {
+        match std::fs::create_dir_all(&dir) {
+            // SAFETY: the host environment, before any thread reads it; the
+            // guest's is separate.
+            Ok(()) => unsafe { std::env::set_var(CONVERSIONS_VARIABLE, &dir) },
+            Err(e) => eprintln!(
+                "cs2metal: shader conversions are not kept: {}: {e}",
+                dir.display()
+            ),
+        }
+    }
     match recording_environment(layer.as_deref(), cache.as_deref(), |name| {
         std::env::var(name).ok()
     }) {
@@ -358,6 +396,27 @@ mod tests {
             .count();
         assert_eq!(named, NAMED as usize);
         assert_eq!(c.slow, NAMED + 10);
+    }
+
+    #[test]
+    fn conversions_are_kept_in_the_record_directory() {
+        assert_eq!(
+            conversions_dir(Some("/data/pipelines"), false),
+            Some(PathBuf::from("/data/pipelines/conversions"))
+        );
+    }
+
+    #[test]
+    fn conversions_follow_what_the_environment_already_says() {
+        // A directory of the owner's choosing, or none at all when it is empty.
+        assert_eq!(conversions_dir(Some("/data/pipelines"), true), None);
+    }
+
+    #[test]
+    fn no_conversions_without_a_record_directory_the_driver_takes() {
+        assert_eq!(conversions_dir(None, false), None);
+        assert_eq!(conversions_dir(Some(""), false), None);
+        assert_eq!(conversions_dir(Some("relative/pipelines"), false), None);
     }
 
     #[test]

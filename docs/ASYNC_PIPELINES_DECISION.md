@@ -41,6 +41,11 @@ policy](ANTI_CHEAT_AND_INTEGRITY_POLICY.md) for this one case.
    While workers are compiling, it does not wait: a renderer reaching new
    parts of a map creates pipelines by the hundred, and 20 ms for each held
    presents up to 4.6 s apart in the first measurement.
+   The millisecond was Metal's part only. Without a pipeline cache MoltenVK
+   converted each shader to Metal's language again, 5 ms on average and up to
+   64 ms, and 27 to 92 pipelines a session outlasted the wait though Metal
+   held their shaders; since 22 December 2026 the driver keeps its
+   conversions in files ([decision](SHADER_CONVERSION_CACHE_DECISION.md)).
 2. **Past the wait, the game gets a stand-in.** The stand-in is a handle of the
    host's own. Binding it binds its pipeline once a worker has made it. While
    that pipeline compiles, nothing is bound and the command buffer's draws

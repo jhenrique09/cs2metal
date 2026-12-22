@@ -12,6 +12,11 @@
 //!
 //! A stamp beside the record names what the last replay was made for. Nothing
 //! here reads the game's installation; the record is the layer's own files.
+//!
+//! The driver keeps its conversions of shaders to Metal's shading language in
+//! files, in `conversions` in the record's directory. A replay is told of the
+//! same directory, so that a new driver's conversions are made before the
+//! game needs them (docs/SHADER_CONVERSION_CACHE_DECISION.md).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -28,6 +33,11 @@ pub const PREFIX: &str = "cs2";
 pub const STAMP: &str = "warm.json";
 /// The replayer's log in the record's directory, kept from the last replay.
 pub const REPLAY_LOG: &str = "replay.log";
+/// The directory, in the record's, of the driver's conversions of shaders to
+/// Metal's shading language, and the variable that names it to the driver, as
+/// the host sets it for the game (docs/SHADER_CONVERSION_CACHE_DECISION.md).
+pub const CONVERSIONS: &str = "conversions";
+pub const CONVERSIONS_VARIABLE: &str = "MVK_CONFIG_SHADER_CONVERSION_CACHE_DIR";
 /// The replayer and the merger, as `tools/fossilize-build.sh` names them.
 pub const REPLAYER: &str = "fossilize-replay";
 pub const MERGER: &str = "fossilize-merge-db";
@@ -387,27 +397,37 @@ pub struct Driver {
 }
 
 /// What the replayer's environment is given, and what it must not inherit,
-/// for it to reach the driver as the game does.
+/// for it to reach the driver as the game does. `conversions_set` says that
+/// the environment names a directory for the driver's conversions already;
+/// what is set stands, as it does for the game.
 fn replayer_environment(
+    record: &Record,
     driver: &Driver,
+    conversions_set: bool,
 ) -> (Vec<(&'static str, std::ffi::OsString)>, [&'static str; 4]) {
     let loader_dir = driver.loader.parent().unwrap_or(Path::new("/"));
+    let mut set: Vec<(&'static str, std::ffi::OsString)> = Vec::new();
+    // The driver takes an absolute path only.
+    if !conversions_set && record.dir.is_absolute() {
+        set.push((CONVERSIONS_VARIABLE, record.dir.join(CONVERSIONS).into()));
+    }
+    set.extend([
+        ("VK_DRIVER_FILES", driver.manifest.clone().into()),
+        // The replayer opens the loader by its name, which dyld looks for
+        // here last. DYLD_LIBRARY_PATH would find it too, and would then
+        // open every library by its name from that directory first: the
+        // Vulkan SDK's holds a MoltenVK of its own, which took the place
+        // of the driver the manifest names.
+        ("DYLD_FALLBACK_LIBRARY_PATH", loader_dir.into()),
+        // As the host sets it for the game: Metal compiles several
+        // shaders at once.
+        (
+            "MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION",
+            "1".into(),
+        ),
+    ]);
     (
-        vec![
-            ("VK_DRIVER_FILES", driver.manifest.clone().into()),
-            // The replayer opens the loader by its name, which dyld looks for
-            // here last. DYLD_LIBRARY_PATH would find it too, and would then
-            // open every library by its name from that directory first: the
-            // Vulkan SDK's holds a MoltenVK of its own, which took the place
-            // of the driver the manifest names.
-            ("DYLD_FALLBACK_LIBRARY_PATH", loader_dir.into()),
-            // As the host sets it for the game: Metal compiles several
-            // shaders at once.
-            (
-                "MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION",
-                "1".into(),
-            ),
-        ],
+        set,
         [
             "DYLD_LIBRARY_PATH",
             "VK_ICD_FILENAMES",
@@ -441,7 +461,11 @@ pub fn replay(
         .filter_map(|g| g.record)
         .collect();
     let log_file = std::fs::File::create(log).map_err(io_at(log))?;
-    let (set, unset) = replayer_environment(driver);
+    let (set, unset) = replayer_environment(
+        record,
+        driver,
+        std::env::var_os(CONVERSIONS_VARIABLE).is_some(),
+    );
     let mut replayed = Replayed::default();
     for path in groups {
         let mut command = Command::new(&tools.replayer);
@@ -763,7 +787,8 @@ echo "fossilize-progress 0 2"; echo "fossilize-progress 1 2"; echo noise; echo "
             manifest: "/m/icd.json".into(),
             loader: "/sdk/lib/libvulkan.1.dylib".into(),
         };
-        let (set, unset) = replayer_environment(&driver);
+        let record = Record::new("/data/pipelines");
+        let (set, unset) = replayer_environment(&record, &driver, false);
         let value = |name: &str| {
             set.iter()
                 .find(|(n, _)| *n == name)
@@ -780,6 +805,31 @@ echo "fossilize-progress 0 2"; echo "fossilize-progress 1 2"; echo noise; echo "
         assert_eq!(value("DYLD_LIBRARY_PATH"), None);
         assert!(unset.contains(&"DYLD_LIBRARY_PATH"));
         assert!(unset.contains(&"VK_ICD_FILENAMES"));
+        // The driver's conversions go where the game reads them.
+        assert_eq!(
+            value(CONVERSIONS_VARIABLE).as_deref(),
+            Some("/data/pipelines/conversions")
+        );
+    }
+
+    #[test]
+    fn the_replayer_keeps_conversions_where_the_environment_says() {
+        let driver = Driver {
+            manifest: "/m/icd.json".into(),
+            loader: "/l/libvulkan.1.dylib".into(),
+        };
+        let named = |record: &str, set: bool| {
+            replayer_environment(&Record::new(record), &driver, set)
+                .0
+                .iter()
+                .any(|(name, _)| *name == CONVERSIONS_VARIABLE)
+        };
+        // A directory of the owner's choosing, or none when it is empty,
+        // reaches the replayer as it is.
+        assert!(!named("/data/pipelines", true));
+        // The driver takes no relative path.
+        assert!(!named("pipelines", false));
+        assert!(named("/data/pipelines", false));
     }
 
     #[test]

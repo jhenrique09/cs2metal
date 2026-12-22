@@ -113,6 +113,7 @@ class BuildTests(unittest.TestCase):
                 "invariant-position.patch",
                 "merge-renderings.patch",
                 "pass-indirect-counts-ahead.patch",
+                "shader-conversion-cache.patch",
                 "shader-write-on-first-storage-use.patch",
                 "submit-in-parts.patch",
                 "zero-new-render-targets.patch",
@@ -201,6 +202,49 @@ class BuildTests(unittest.TestCase):
         self.assertGreater(
             names.index("submit-in-parts.patch"), names.index("pass-indirect-counts-ahead.patch")
         )
+
+    def test_a_conversion_of_a_shader_is_kept_in_a_file(self) -> None:
+        # The host creates the game's pipelines without a VkPipelineCache, so
+        # MoltenVK converted every shader to MSL again in every run, about 5 ms
+        # each while a thread of the game waits
+        # (docs/SHADER_CONVERSION_CACHE_MEASUREMENT_2026-12-22.md).
+        patch = (PATCHES / "shader-conversion-cache.patch").read_text()
+        self.assertIn("+++ b/MoltenVK/MoltenVK/GPUObjects/MVKShaderModule.mm", patch)
+        self.assertIn("+++ b/MoltenVK/MoltenVK/GPUObjects/MVKPipeline.mm", patch)
+        # Only where the environment names a directory, by an absolute path.
+        self.assertIn('+\t\tconst char* parent = getenv("MVK_CONFIG_SHADER_CONVERSION_CACHE_DIR");', patch)
+        self.assertIn("+\t\tif ( !(parent && parent[0] == '/') || uuid.empty() ) { return string(); }", patch)
+        # A file read stands for the conversion; a conversion made is written.
+        self.assertIn(
+            "+\tif (isKept && mvkShaderConversionCacheLoad(keptPath, keptDigest, *pShaderConfig, conversionResult))"
+            " { return true; }",
+            patch,
+        )
+        self.assertIn(
+            "+\tif (isKept && wasConverted) {"
+            " mvkShaderConversionCacheStore(keptPath, keptDigest, *pShaderConfig, conversionResult); }",
+            patch,
+        )
+        # Shader dumps and debug logging get the conversion itself.
+        self.assertIn("+\tbool isKept = !shouldLogCode && !(dumpDir && *dumpDir) &&", patch)
+        # The file answers for one SPIR-V and one configuration, by its digest.
+        self.assertIn("+\tCC_SHA256(configBytes.data(), (CC_LONG)configBytes.size(), digest);", patch)
+        self.assertIn("+\t\tif (keptDigest != configDigest) { return false; }", patch)
+        # A file cut short is not read: the mark is at both ends.
+        self.assertEqual(patch.count("if (magic != kMVKShaderConversionFileMagic) { return false; }"), 2)
+        # What a conversion leaves in the configuration comes back with the file.
+        self.assertIn("shaderConfig.resourceBindings[i].outIsUsedByShader = resourcesUsed[i] != 0;", patch)
+        # Written under another name and renamed: a reader finds a whole file or none.
+        self.assertIn("+\t\tif ( !written || rename(tmp.c_str(), path.c_str()) != 0 ) { unlink(tmp.c_str()); }", patch)
+        # Each build of the library keeps its own, and removes what other builds kept.
+        self.assertIn("+\t\tif (cmd->cmd == LC_UUID) {", patch)
+        self.assertIn("+\t\tthread(mvkRemoveOtherShaderConversions, string(parent), uuid).detach();", patch)
+        # No other patch changes these files, so it applies wherever its name sorts.
+        for other in PATCHES.glob("*.patch"):
+            if other.name != "shader-conversion-cache.patch":
+                text = other.read_text()
+                self.assertNotIn("GPUObjects/MVKShaderModule.", text, other.name)
+                self.assertNotIn("GPUObjects/MVKPipeline.", text, other.name)
 
     def test_new_render_targets_are_cleared_to_zero(self) -> None:
         # An Apple GPU hands out a new texture holding magenta (NaN in float

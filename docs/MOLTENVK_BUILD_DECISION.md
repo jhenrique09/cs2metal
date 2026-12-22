@@ -80,6 +80,10 @@ newer MoltenVK than the SDK's" of [future work](FUTURE_WORK.md).
    starts on a frame while the rest of it is encoded and no part holds eighty
    render passes in a row, after which Apple's driver idles the GPU
    ([decision](COMMAND_BUFFER_PARTS_DECISION.md)).
+   The seventh, of the same day, keeps each conversion of a shader to Metal
+   Shading Language in a file and reads it in later runs, where the driver
+   converted every shader again in every run, about 5 ms each while a thread
+   of the game waited ([decision](SHADER_CONVERSION_CACHE_DECISION.md)).
 
 ## Consequences
 

@@ -148,7 +148,10 @@ keeps them from being lost for good ([decision](SHADER_CACHE_DECISION.md)). When
 the Vulkan driver, macOS, or Metal's cache changes, `run.sh` first compiles the
 whole record again, with its progress on the terminal ("preparing shaders");
 Ctrl-C skips it. The first time, that can take a few minutes; otherwise it takes
-a moment. The record stays on this Mac. Three habits keep the caches:
+a moment. The record stays on this Mac. Beside it, in `conversions`, the
+driver keeps its translations of the game's shaders to Metal's language, so
+that a later session does not make them again
+([decision](SHADER_CONVERSION_CACHE_DECISION.md)). Three habits keep the caches:
 
 - **Quit, do not kill.** Quit from the game's menu, or with Ctrl-C in the terminal
   that started it; both let the game shut itself down. Do not use `kill -9` or
