@@ -197,7 +197,9 @@ whatever needs more, and every call while `CS2METAL_TRACE` or
   `/sys/devices/system/cpu`, and by `sched_getaffinity`, are the Mac's performance
   cores only: eight on an M1 Max, not ten. The engine sizes its job pool by that
   number and splits a frame's work evenly over it, so a job thread on an
-  efficiency core would hold the frame. `CS2METAL_CPUS=<n>` names another number.
+  efficiency core would hold the frame. `CS2METAL_CPUS=<n>` names another number;
+  on an M1 Max eight gives the most frames
+  ([measurement](PROCESSOR_COUNT_MEASUREMENT_2026-12-22.md)).
 - Open files: a process that launchd starts, as an application is, has a soft
   limit of 256 open files, and so has one started from a shell that did not raise
   it. The game keeps more than 500 of its package files open, and stops with a
