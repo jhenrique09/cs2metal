@@ -109,8 +109,38 @@ class BuildTests(unittest.TestCase):
         names = sorted(p.name for p in PATCHES.glob("*.patch"))
         self.assertEqual(
             names,
-            ["invariant-position.patch", "shader-write-on-first-storage-use.patch", "zero-new-render-targets.patch"],
+            [
+                "invariant-position.patch",
+                "merge-renderings.patch",
+                "shader-write-on-first-storage-use.patch",
+                "zero-new-render-targets.patch",
+            ],
         )
+
+    def test_a_rendering_goes_on_in_the_pass_of_the_one_before(self) -> None:
+        # Each Metal render pass costs an Apple GPU a fixed time, and the game
+        # draws its interface through dozens of short renderings in a row
+        # (docs/RENDER_PASS_MERGE_MEASUREMENT_2026-12-21.md).
+        patch = (PATCHES / "merge-renderings.patch").read_text()
+        self.assertIn("+++ b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm", patch)
+        # The end of a rendering leaves the pass open only for one that can go on in it.
+        self.assertIn("+\t\tgetNextMergeableRendering(rendCmd, _pRenderingInfo)) {", patch)
+        # The same views, none of them cleared or resolved.
+        self.assertIn("+\tif (firstView != secondView) { return false; }", patch)
+        self.assertIn("+\t\t\tpSecond->loadOp != VK_ATTACHMENT_LOAD_OP_CLEAR);", patch)
+        # Nothing between the two but state for later draws and barriers of other images.
+        self.assertIn(
+            "+\t\tif ( !(cmd->isRenderingStateOnly() || cmd->isImageBarrierApartFrom(pRenderingInfo)) ) { return nullptr; }",
+            patch,
+        )
+        # The pass is large enough for every render area it will see, and scissors follow the area.
+        self.assertIn("+\t\t_mergedRenderingReach = getMergedRenderingReach(rendCmd, pRenderingInfo);", patch)
+        self.assertIn("MVKMetalRenderEncoderStateFlag::ScissorDirty", patch)
+        # Whatever ends the open pass first gives it the store actions the deferred end owed.
+        self.assertIn("+\tif (_isBetweenMergedRenderings) {\n+\t\t_isBetweenMergedRenderings = false;\n+\t\tencodeStoreActions();", patch)
+        # Only where passes cost what they do on Apple GPUs, and with a way back.
+        self.assertIn("getMetalFeatures().tileBasedDeferredRendering", patch)
+        self.assertIn("MVK_CONFIG_MERGE_RENDERINGS", patch)
 
     def test_new_render_targets_are_cleared_to_zero(self) -> None:
         # An Apple GPU hands out a new texture holding magenta (NaN in float

@@ -67,6 +67,10 @@ newer MoltenVK than the SDK's" of [future work](FUTURE_WORK.md).
    ShaderWrite until it is first bound as a storage image, which keeps Apple's
    lossless compression on the targets the game never writes so
    ([decision](SHADER_WRITE_DEFERRAL_DECISION.md)).
+   The fourth, of 21 December 2026, lets a rendering go on in the Metal render
+   pass of the one before it when it draws to the same attachments: the game
+   makes about 124 renderings a frame, and each pass costs an Apple GPU a
+   fixed time ([decision](RENDER_PASS_MERGE_DECISION.md)).
 
 ## Consequences
 

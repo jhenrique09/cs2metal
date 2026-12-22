@@ -1,0 +1,554 @@
+Lets a rendering go on in the Metal render pass of the one before it. On an
+Apple GPU each Metal render pass costs a fixed amount of GPU time whatever is
+drawn in it, and MoltenVK makes one for every vkCmdBeginRendering.
+Counter-Strike 2 draws its interface through dozens of short renderings in a
+row into one atlas, each with a render area of its own, and clears most
+targets in a rendering with no draw before the one that draws: at a still
+view of de_dust2, 124 renderings a frame, 49 of them to the attachments of
+the rendering just before (docs/RENDER_PASS_MERGE_MEASUREMENT_2026-12-21.md).
+
+A rendering goes on in the open pass when it has the same attachment views as
+the one before it in the same command buffer, clears and resolves none of
+them, both are plain renderings (not suspended, resumed, multiview, or drawn
+from secondary command buffers), and nothing lies between them but commands
+that set state for later draws and barriers of images that are no attachment
+of theirs. vkCmdEndRendering then leaves the pass open; vkCmdBeginRendering
+takes it over with its own render area, to which scissors are held, and its
+own store actions, which the end of the pass uses. The pass is made large
+enough for every render area it will see. A barrier met in between waits, in
+the open pass, on the fences of the encoders before it. Whatever else needs
+the pass ended gives it the store actions the deferred end owed first. Only on
+tile-based deferred renderers; MVK_CONFIG_MERGE_RENDERINGS=0 in the
+environment turns it off.
+
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCmdDraw.h b/MoltenVK/MoltenVK/Commands/MVKCmdDraw.h
+index 9afc3ed..bdc7bad 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCmdDraw.h
++++ b/MoltenVK/MoltenVK/Commands/MVKCmdDraw.h
+@@ -46,6 +46,8 @@ public:
+ 
+     void encode(MVKCommandEncoder* cmdEncoder) override;
+ 
++	bool isRenderingStateOnly() override { return true; }
++
+ protected:
+ 	MVKCommandTypePool<MVKCommand>* getTypePool(MVKCommandPool* cmdPool) override;
+ 
+@@ -78,6 +80,8 @@ public:
+ 
+ 	void encode(MVKCommandEncoder* cmdEncoder) override;
+ 
++	bool isRenderingStateOnly() override { return true; }
++
+ protected:
+ 	MVKCommandTypePool<MVKCommand>* getTypePool(MVKCommandPool* cmdPool) override;
+ 
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCmdPipeline.h b/MoltenVK/MoltenVK/Commands/MVKCmdPipeline.h
+index 5119f85..691b881 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCmdPipeline.h
++++ b/MoltenVK/MoltenVK/Commands/MVKCmdPipeline.h
+@@ -85,6 +85,8 @@ public:
+ 
+ 	void encode(MVKCommandEncoder* cmdEncoder) override;
+ 
++	bool isImageBarrierApartFrom(const VkRenderingInfo* pRenderingInfo) override;
++
+ protected:
+ 	MVKCommandTypePool<MVKCommand>* getTypePool(MVKCommandPool* cmdPool) override;
+ 	bool coversTextures();
+@@ -106,6 +108,8 @@ typedef MVKCmdPipelineBarrier<32> MVKCmdPipelineBarrierMulti;
+ class MVKCmdBindPipeline : public MVKCommand {
+ 
+ public:
++	bool isRenderingStateOnly() override { return true; }
++
+ 	VkResult setContent(MVKCommandBuffer* cmdBuff, VkPipeline pipeline);
+ 
+ 	virtual bool isTessellationPipeline() { return false; };
+@@ -166,6 +170,8 @@ public:
+ 
+ 	void encode(MVKCommandEncoder* cmdEncoder) override;
+ 
++	bool isRenderingStateOnly() override { return true; }
++
+ 	~MVKCmdBindDescriptorSetsStatic() override;
+ 
+ protected:
+@@ -237,6 +243,8 @@ public:
+ 
+ 	void encode(MVKCommandEncoder* cmdEncoder) override;
+ 
++	bool isRenderingStateOnly() override { return true; }
++
+ protected:
+ 	MVKCommandTypePool<MVKCommand>* getTypePool(MVKCommandPool* cmdPool) override;
+ 
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCmdPipeline.mm b/MoltenVK/MoltenVK/Commands/MVKCmdPipeline.mm
+index 3e9fc79..0b51515 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCmdPipeline.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCmdPipeline.mm
+@@ -160,13 +160,21 @@
+ 	}
+ #endif
+ 
+-	if (!cmdEncoder->_mtlRenderEncoder && cmdEncoder->isUsingMetalArgumentBuffers() && cmdEncoder->getDevice()->hasResidencySet()) {
+-		cmdEncoder->endCurrentMetalEncoding();
++	// Between two renderings that share a Metal render pass, the barrier is outside both, and
++	// the pass stays open: it is the open pass that waits for what the encoders before it wrote.
++	bool isBetweenMergedRenderings = cmdEncoder->isBetweenMergedRenderings();
++
++	if ((!cmdEncoder->_mtlRenderEncoder || isBetweenMergedRenderings) &&
++		cmdEncoder->isUsingMetalArgumentBuffers() && cmdEncoder->getDevice()->hasResidencySet()) {
++
++		if ( !isBetweenMergedRenderings ) { cmdEncoder->endCurrentMetalEncoding(); }
+ 
+ 		for (auto& b : _barriers) {
+ 			uint64_t sourceStageMask = mvkBarrierStagesFromPipelineStageFlags(b.srcStageMask), destStageMask = mvkBarrierStagesFromPipelineStageFlags(b.dstStageMask);
+ 			cmdEncoder->setBarrier(sourceStageMask, destStageMask);
+ 		}
++
++		if (isBetweenMergedRenderings) { cmdEncoder->encodeBarrierWaits(kMVKCommandUsePipelineBarrier); }
+ 	}
+ 
+ 	// Apple GPUs do not support renderpass barriers, and do not support rendering/writing
+@@ -177,7 +185,7 @@
+ 	// by checking for a VK_IMAGE_LAYOUT_GENERAL layout.
+ 	// During subpass changes, or with dynamic rendering, if an input attachment is being used,
+ 	// both VK_DEPENDENCY_BY_REGION_BIT and VK_ACCESS_INPUT_ATTACHMENT_READ_BIT will be set.
+-	if (cmdEncoder->_mtlRenderEncoder && mtlFeats.tileBasedDeferredRendering) {
++	if (cmdEncoder->_mtlRenderEncoder && mtlFeats.tileBasedDeferredRendering && !isBetweenMergedRenderings) {
+ 		bool needsRenderpassRestart = false;
+ 		for (auto& b : _barriers) {
+ 			if (b.type == MVKPipelineBarrier::Image && b.newLayout == VK_IMAGE_LAYOUT_GENERAL) {
+@@ -220,6 +228,22 @@
+ 	}
+ }
+ 
++template <size_t N>
++bool MVKCmdPipelineBarrier<N>::isImageBarrierApartFrom(const VkRenderingInfo* pRenderingInfo) {
++	auto isImageOf = [](const VkRenderingAttachmentInfo* pAttInfo, MVKImage* mvkImage) {
++		return pAttInfo && pAttInfo->imageView && ((MVKImageView*)pAttInfo->imageView)->getImage() == mvkImage;
++	};
++	for (auto& b : _barriers) {
++		if (b.type != MVKPipelineBarrier::Image) { return false; }
++		for (uint32_t caIdx = 0; caIdx < pRenderingInfo->colorAttachmentCount; caIdx++) {
++			if (isImageOf(&pRenderingInfo->pColorAttachments[caIdx], b.mvkImage)) { return false; }
++		}
++		if (isImageOf(pRenderingInfo->pDepthAttachment, b.mvkImage) ||
++			isImageOf(pRenderingInfo->pStencilAttachment, b.mvkImage)) { return false; }
++	}
++	return true;
++}
++
+ template <size_t N>
+ bool MVKCmdPipelineBarrier<N>::coversTextures() {
+ 	for (auto& b : _barriers) {
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCmdRendering.h b/MoltenVK/MoltenVK/Commands/MVKCmdRendering.h
+index 142499d..08249de 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCmdRendering.h
++++ b/MoltenVK/MoltenVK/Commands/MVKCmdRendering.h
+@@ -152,6 +152,8 @@ public:
+ 
+ 	void encode(MVKCommandEncoder* cmdEncoder) override;
+ 
++	const VkRenderingInfo* getBeginRenderingInfo() override { return &_renderingInfo; }
++
+ 
+ protected:
+ 	MVKCommandTypePool<MVKCommand>* getTypePool(MVKCommandPool* cmdPool) override;
+@@ -219,6 +221,8 @@ public:
+ 
+ 	void encode(MVKCommandEncoder* cmdEncoder) override;
+ 
++	bool isEndRendering() override { return true; }
++
+ protected:
+ 	MVKCommandTypePool<MVKCommand>* getTypePool(MVKCommandPool* cmdPool) override;
+ 
+@@ -274,6 +278,8 @@ public:
+ 
+ 	void encode(MVKCommandEncoder* cmdEncoder) override;
+ 
++	bool isRenderingStateOnly() override { return true; }
++
+ protected:
+ 	MVKCommandTypePool<MVKCommand>* getTypePool(MVKCommandPool* cmdPool) override;
+ 
+@@ -304,6 +310,8 @@ public:
+ 
+ 	void encode(MVKCommandEncoder* cmdEncoder) override;
+ 
++	bool isRenderingStateOnly() override { return true; }
++
+ protected:
+ 	MVKCommandTypePool<MVKCommand>* getTypePool(MVKCommandPool* cmdPool) override;
+ 
+@@ -474,6 +482,8 @@ public:
+ 
+ 	void encode(MVKCommandEncoder* cmdEncoder) override;
+ 
++	bool isRenderingStateOnly() override { return true; }
++
+ protected:
+ 	MVKCommandTypePool<MVKCommand>* getTypePool(MVKCommandPool* cmdPool) override;
+ 
+@@ -497,6 +507,8 @@ public:
+ 
+     void encode(MVKCommandEncoder* cmdEncoder) override;
+ 
++	bool isRenderingStateOnly() override { return true; }
++
+ protected:
+ 	MVKCommandTypePool<MVKCommand>* getTypePool(MVKCommandPool* cmdPool) override;
+ 
+@@ -517,6 +529,8 @@ public:
+ 
+     void encode(MVKCommandEncoder* cmdEncoder) override;
+ 
++	bool isRenderingStateOnly() override { return true; }
++
+ protected:
+ 	MVKCommandTypePool<MVKCommand>* getTypePool(MVKCommandPool* cmdPool) override;
+ 
+@@ -537,6 +551,8 @@ public:
+ 
+     void encode(MVKCommandEncoder* cmdEncoder) override;
+ 
++	bool isRenderingStateOnly() override { return true; }
++
+ protected:
+ 	MVKCommandTypePool<MVKCommand>* getTypePool(MVKCommandPool* cmdPool) override;
+ 
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCmdRendering.mm b/MoltenVK/MoltenVK/Commands/MVKCmdRendering.mm
+index f04a56e..0c8325a 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCmdRendering.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCmdRendering.mm
+@@ -224,7 +224,7 @@ void mvkPopulateFromOrFillAscending(Vec& dst, const uint32_t* pSrc, size_t count
+ }
+ 
+ void MVKCmdEndRendering::encode(MVKCommandEncoder* cmdEncoder) {
+-	cmdEncoder->endRendering();
++	cmdEncoder->endRendering(this);
+ }
+ 
+ 
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommand.h b/MoltenVK/MoltenVK/Commands/MVKCommand.h
+index ca02901..525e87f 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommand.h
++++ b/MoltenVK/MoltenVK/Commands/MVKCommand.h
+@@ -67,6 +67,25 @@ public:
+ 	/** Encodes this command on the specified command encoder. */
+ 	virtual void encode(MVKCommandEncoder* cmdEncoder) = 0;
+ 
++	/**
++	 * Returns whether this command only sets state for the draws that follow it, so that it may
++	 * be encoded between two renderings that share one Metal render pass (see mergeable renderings
++	 * in MVKCommandEncoder).
++	 */
++	virtual bool isRenderingStateOnly() { return false; }
++
++	/** Returns the rendering this command begins, or nullptr if it is not vkCmdBeginRendering. */
++	virtual const VkRenderingInfo* getBeginRenderingInfo() { return nullptr; }
++
++	/** Returns whether this command is vkCmdEndRendering. */
++	virtual bool isEndRendering() { return false; }
++
++	/**
++	 * Returns whether this command is a pipeline barrier of images only,
++	 * none of them the image of an attachment of the specified rendering.
++	 */
++	virtual bool isImageBarrierApartFrom(const VkRenderingInfo* pRenderingInfo) { return false; }
++
+ protected:
+ 	friend MVKCommandBuffer;
+ 
+@@ -90,6 +109,8 @@ public:
+ 		return VK_SUCCESS;
+ 	}
+ 
++	bool isRenderingStateOnly() override { return true; }
++
+ protected:
+ 	Tv _value;
+ };
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h
+index f6c9462..5380c0a 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h
+@@ -274,9 +274,26 @@ public:
+ 	/** Begins the next render subpass. */
+ 	void beginNextSubpass(MVKCommand* subpassCmd, VkSubpassContents renderpassContents);
+ 
+-	/** Begins dynamic rendering. */
++	/**
++	 * Begins dynamic rendering.
++	 *
++	 * Mergeable renderings: on a tile-based deferred renderer, each Metal render pass costs the
++	 * GPU a fixed amount of work, whatever is drawn in it, and an app that draws to one set of
++	 * attachments through many short renderings in a row pays that once for each. A rendering
++	 * that draws to the same attachment views as the one before it, loads them all, and has only
++	 * state-setting commands and barriers of other images between the two, goes on in the same
++	 * Metal render pass instead: vkCmdEndRendering leaves the pass open, and vkCmdBeginRendering
++	 * takes it over with its own render area and store actions. Anything else in between ends the
++	 * pass as before. MVK_CONFIG_MERGE_RENDERINGS=0 in the environment turns this off.
++	 */
+ 	void beginRendering(MVKCommand* rendCmd, const VkRenderingInfo* pRenderingInfo);
+ 
++	/**
++	 * Returns whether vkCmdEndRendering has left the Metal render pass open for the rendering
++	 * that follows, and that rendering has not yet begun.
++	 */
++	bool isBetweenMergedRenderings() { return _isBetweenMergedRenderings; }
++
+ 	/** Returns whether dynamic rendering is active. */
+ 	bool isDynamicRendering();
+ 
+@@ -342,8 +359,8 @@ public:
+ 	/** Ends the current renderpass. */
+ 	void endRenderpass();
+ 
+-	/** Ends the current dymamic rendering. */
+-	void endRendering();
++	/** Ends the current dymamic rendering, which the specified command ends. */
++	void endRendering(MVKCommand* rendCmd);
+ 
+ 	/** 
+ 	 * Ends all encoding operations on the current Metal command encoder.
+@@ -519,6 +536,8 @@ protected:
+     void addActivatedQueries(MVKQueryPool* pQueryPool, uint32_t query, uint32_t queryCount);
+     void finishQueries();
+ 	void setSubpass(MVKCommand* passCmd, VkSubpassContents subpassContents, uint32_t subpassIndex, MVKCommandUse cmdUse);
++	MVKCommand* getNextMergeableRendering(MVKCommand* endRendCmd, const VkRenderingInfo* pRenderingInfo);
++	VkExtent2D getMergedRenderingReach(MVKCommand* beginRendCmd, const VkRenderingInfo* pRenderingInfo);
+ 	void clearRenderArea(MVKCommandUse cmdUse);
+ 	bool hasMoreMultiviewPasses();
+ 	void beginNextMultiviewPass();
+@@ -537,6 +556,8 @@ protected:
+ 	} GPUCounterQuery;
+ 
+ 	VkRect2D _renderArea;
++	VkExtent2D _mergedRenderingReach;
++	const VkRenderingInfo* _pRenderingInfo;
+ 	MVKCommand* _lastMultiviewPassCmd;
+     MVKActivatedQueries* _pActivatedQueries;
+ 	MVKSmallVector<GPUCounterQuery, 16> _timestampStageCounterQueries;
+@@ -555,6 +576,8 @@ protected:
+ 	MVKCommandUse _mtlBlitEncoderUse;
+ 	bool _isRenderingEntireAttachment;
+ 	bool _hasMTLRenderEncoderVisibilityResultBuffer;
++	bool _isBetweenMergedRenderings;
++	bool _hasRemappedRenderingAttachments;
+ };
+ 
+ 
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
+index de39c96..a287853 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
+@@ -431,6 +431,10 @@
+     _renderSubpassIndex = 0;
+     _multiviewPassIndex = 0;
+     _canUseLayeredRendering = false;
++    _mergedRenderingReach = {0, 0};
++    _pRenderingInfo = nullptr;
++    _isBetweenMergedRenderings = false;
++    _hasRemappedRenderingAttachments = false;
+ 
+     _mtlCmdBuffer = mtlCmdBuff;        // not retained
+ 
+@@ -478,6 +482,78 @@
+ 	}
+ }
+ 
++#pragma mark Mergeable renderings
++
++// Whether renderings are merged: MVK_CONFIG_MERGE_RENDERINGS=0 in the environment says not to.
++static bool mvkMergesRenderings() {
++	static const bool merges = []{
++		const char* cfg = getenv("MVK_CONFIG_MERGE_RENDERINGS");
++		return !(cfg && cfg[0] == '0');
++	}();
++	return merges;
++}
++
++// Whether the second rendering can go on with an attachment as the first left it: it is
++// the same view, it is not cleared, and neither rendering resolves it.
++static bool mvkCanContinueAttachment(const VkRenderingAttachmentInfo* pFirst, const VkRenderingAttachmentInfo* pSecond) {
++	VkImageView firstView = pFirst ? pFirst->imageView : VK_NULL_HANDLE;
++	VkImageView secondView = pSecond ? pSecond->imageView : VK_NULL_HANDLE;
++	if (firstView != secondView) { return false; }
++	if (secondView == VK_NULL_HANDLE) { return true; }
++	return (pFirst->resolveMode == VK_RESOLVE_MODE_NONE &&
++			pSecond->resolveMode == VK_RESOLVE_MODE_NONE &&
++			pSecond->loadOp != VK_ATTACHMENT_LOAD_OP_CLEAR);
++}
++
++// Whether the second rendering can go on in the Metal render pass of the first: plain renderings
++// (not suspended, resumed, multiview, or drawn from secondary command buffers) of the same
++// layers of the same attachment views, where the second clears none of them.
++static bool mvkCanContinueRendering(const VkRenderingInfo* pFirst, const VkRenderingInfo* pSecond) {
++	if (pFirst->flags || pSecond->flags ||
++		pFirst->viewMask || pSecond->viewMask ||
++		pFirst->layerCount != pSecond->layerCount ||
++		pFirst->colorAttachmentCount != pSecond->colorAttachmentCount) { return false; }
++
++	for (uint32_t caIdx = 0; caIdx < pFirst->colorAttachmentCount; caIdx++) {
++		if ( !mvkCanContinueAttachment(&pFirst->pColorAttachments[caIdx], &pSecond->pColorAttachments[caIdx]) ) { return false; }
++	}
++	return (mvkCanContinueAttachment(pFirst->pDepthAttachment, pSecond->pDepthAttachment) &&
++			mvkCanContinueAttachment(pFirst->pStencilAttachment, pSecond->pStencilAttachment));
++}
++
++// Returns the vkCmdBeginRendering command that can go on in the Metal render pass of the rendering
++// that the specified vkCmdEndRendering command ends, or nullptr if what follows needs that pass ended.
++// Between the two there may only be commands that set state for later draws, and barriers of images
++// that are not attachments of the rendering: neither needs an encoder of its own, and neither
++// changes what the attachments hold or how they may be read.
++MVKCommand* MVKCommandEncoder::getNextMergeableRendering(MVKCommand* endRendCmd, const VkRenderingInfo* pRenderingInfo) {
++	if ( !(pRenderingInfo && mvkMergesRenderings() && getMetalFeatures().tileBasedDeferredRendering) ) { return nullptr; }
++
++	for (MVKCommand* cmd = endRendCmd->_next; cmd; cmd = cmd->_next) {
++		const VkRenderingInfo* pNextInfo = cmd->getBeginRenderingInfo();
++		if (pNextInfo) { return mvkCanContinueRendering(pRenderingInfo, pNextInfo) ? cmd : nullptr; }
++		if ( !(cmd->isRenderingStateOnly() || cmd->isImageBarrierApartFrom(pRenderingInfo)) ) { return nullptr; }
++	}
++	return nullptr;
++}
++
++// Returns the far corner of the render areas of the specified rendering and of the renderings
++// that can go on in its Metal render pass, which the pass must be large enough to reach.
++VkExtent2D MVKCommandEncoder::getMergedRenderingReach(MVKCommand* beginRendCmd, const VkRenderingInfo* pRenderingInfo) {
++	VkExtent2D reach = {0, 0};
++	MVKCommand* cmd = beginRendCmd;
++	while (cmd) {
++		const VkRect2D& ra = pRenderingInfo->renderArea;
++		reach.width = max(reach.width, ra.offset.x + ra.extent.width);
++		reach.height = max(reach.height, ra.offset.y + ra.extent.height);
++
++		do { cmd = cmd->_next; } while (cmd && !cmd->isEndRendering());
++		cmd = cmd ? getNextMergeableRendering(cmd, pRenderingInfo) : nullptr;
++		if (cmd) { pRenderingInfo = cmd->getBeginRenderingInfo(); }
++	}
++	return reach;
++}
++
+ void MVKCommandEncoder::beginRendering(MVKCommand* rendCmd, const VkRenderingInfo* pRenderingInfo) {
+ 
+ 	VkSubpassContents contents = (mvkIsAnyFlagEnabled(pRenderingInfo->flags, VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT)
+@@ -515,11 +591,34 @@
+ 		mvkRP = mvkDev->createRenderPass(pRenderingInfo, nullptr);
+ 		mvkFB = mvkDev->createFramebuffer(pRenderingInfo, nullptr);
+ 	}
+-	beginRenderpass(rendCmd, contents, mvkRP, mvkFB,
+-					pRenderingInfo->renderArea,
+-					MVKArrayRef(clearValues, attCnt),
+-					MVKArrayRef(imageViews, attCnt),
+-					kMVKCommandUseBeginRendering);
++
++	bool isMerging = _isBetweenMergedRenderings;
++	_isBetweenMergedRenderings = false;
++	_pRenderingInfo = pRenderingInfo;
++	if (isMerging) {
++		// The rendering before this one left its Metal render pass open for this one, which draws
++		// to the same attachments and loads them. Go on in that pass, with the render area that
++		// scissors are held to, and the store actions that the end of the pass uses, of this one.
++		_pEncodingContext->setRenderingContext(mvkRP, mvkFB);
++		_renderArea = pRenderingInfo->renderArea;
++		_isRenderingEntireAttachment = (mvkVkOffset2DsAreEqual(_renderArea.offset, {0,0}) &&
++										mvkVkExtent2DsAreEqual(_renderArea.extent, getFramebufferExtent()));
++		_clearValues.assign(clearValues, clearValues + attCnt);
++		_attachments.assign(imageViews, imageViews + attCnt);
++		_lastMultiviewPassCmd = rendCmd;
++		_subpassContents = contents;
++
++		auto& mtlGfx = _state.mtlGraphics();
++		if (mtlGfx._numScissors) { mtlGfx._flags.add(MVKMetalRenderEncoderStateFlag::ScissorDirty); }
++	} else {
++		_hasRemappedRenderingAttachments = false;
++		_mergedRenderingReach = getMergedRenderingReach(rendCmd, pRenderingInfo);
++		beginRenderpass(rendCmd, contents, mvkRP, mvkFB,
++						pRenderingInfo->renderArea,
++						MVKArrayRef(clearValues, attCnt),
++						MVKArrayRef(imageViews, attCnt),
++						kMVKCommandUseBeginRendering);
++	}
+ 
+ 	// If we've just created new transient objects, once retained by this encoder,
+ 	// mark the objects as transient by releasing them from their initial creation
+@@ -801,7 +900,9 @@ static MVKBarrierStage commandUseToBarrierStage(MVKCommandUse use) {
+ 	// On the other hand, if the framebuffer has no attachments and has zero extent,
+ 	// we just set the render target extent to cover the render area.
+ 	VkExtent2D fbExtent = getFramebufferExtent();
+-	VkExtent2D raFullExtent = { _renderArea.offset.x + _renderArea.extent.width, _renderArea.offset.y + _renderArea.extent.height };
++	// Renderings that go on in this Metal render pass may reach beyond the render area of the first.
++	VkExtent2D raFullExtent = { max(_renderArea.offset.x + _renderArea.extent.width, _mergedRenderingReach.width),
++								max(_renderArea.offset.y + _renderArea.extent.height, _mergedRenderingReach.height) };
+     mtlRPDesc.renderTargetWidth = max(min(raFullExtent.width, (fbExtent.width ? fbExtent.width : raFullExtent.width)), 1u);
+     mtlRPDesc.renderTargetHeight = max(min(raFullExtent.height, (fbExtent.height ? fbExtent.height : raFullExtent.height)), 1u);
+     if (_canUseLayeredRendering) {
+@@ -937,10 +1038,12 @@ static MVKBarrierStage commandUseToBarrierStage(MVKCommandUse use) {
+ 
+ // Attachment locations are changing. Need to store attachments and begin another Metal renderpass.
+ void MVKCommandEncoder::updateColorAttachmentLocations(const MVKArrayRef<uint32_t> colorAttLocs) {
+-	if (_mtlRenderEncoder && isDynamicRendering()) {
++	// Between merged renderings, no rendering is active, whatever the open Metal render pass suggests.
++	if (_mtlRenderEncoder && isDynamicRendering() && !_isBetweenMergedRenderings) {
+ 		auto atts = _pEncodingContext->getFramebuffer()->getAttachments();
+ 		auto* mvkSP = getSubpass();
+ 		if (mvkSP && mvkSP->isChangingColorAttachmentLocations(colorAttLocs, atts)) {
++			_hasRemappedRenderingAttachments = true;
+ 			encodeStoreActions(true);
+ 			endMetalRenderEncoding();
+ 			mvkSP->updateColorAttachmentLocations(colorAttLocs, atts);
+@@ -952,9 +1055,10 @@ static MVKBarrierStage commandUseToBarrierStage(MVKCommandUse use) {
+ void MVKCommandEncoder::updateAttachmentInputIndices(const MVKArrayRef<uint32_t> colorAttIdxs,
+ 													 const uint32_t* pDepthInputAttachmentIndex,
+ 													 const uint32_t* pStencilInputAttachmentIndex) {
+-	if (_mtlRenderEncoder && isDynamicRendering()) {
++	if (_mtlRenderEncoder && isDynamicRendering() && !_isBetweenMergedRenderings) {
+ 		auto* mvkSP = getSubpass();
+ 		if (mvkSP && mvkSP->isChangingAttachmentInputIndices(colorAttIdxs, pDepthInputAttachmentIndex, pStencilInputAttachmentIndex)) {
++			_hasRemappedRenderingAttachments = true;
+ 			encodeStoreActions(true);
+ 			endMetalRenderEncoding();
+ 			mvkSP->updateAttachmentInputIndices(colorAttIdxs, pDepthInputAttachmentIndex, pStencilInputAttachmentIndex);
+@@ -1027,7 +1131,16 @@ static MVKBarrierStage commandUseToBarrierStage(MVKCommandUse use) {
+ 	prepareComputeDispatch();
+ }
+ 
+-void MVKCommandEncoder::endRendering() {
++void MVKCommandEncoder::endRendering(MVKCommand* rendCmd) {
++	// Leave the Metal render pass open when the rendering that follows can go on in it. The
++	// attachments of a rendering whose attachment mapping was changed are no longer laid out
++	// in the pass as the next rendering expects.
++	if (_mtlRenderEncoder && !_hasRemappedRenderingAttachments && !hasMoreMultiviewPasses() &&
++		getNextMergeableRendering(rendCmd, _pRenderingInfo)) {
++
++		_isBetweenMergedRenderings = true;
++		return;
++	}
+ 	endRenderpass();
+ }
+ 
+@@ -1046,11 +1159,21 @@ static MVKBarrierStage commandUseToBarrierStage(MVKCommandUse use) {
+ 	}
+ 	_attachments.clear();
+ 	_renderSubpassIndex = 0;
++	_mergedRenderingReach = {0, 0};
++	_pRenderingInfo = nullptr;
+ }
+ 
+ void MVKCommandEncoder::endMetalRenderEncoding() {
+     if (_mtlRenderEncoder == nil) { return; }
+ 
++	// Something needs the Metal render pass ended after all, where vkCmdEndRendering left it open
++	// for the rendering that follows. Give it the store actions that command would have, and
++	// the next rendering begins a pass of its own.
++	if (_isBetweenMergedRenderings) {
++		_isBetweenMergedRenderings = false;
++		encodeStoreActions();
++	}
++
+ 	if (_cmdBuffer->_hasStageCounterTimestampCommand) { [_mtlRenderEncoder updateFence: getStageCountersMTLFence() afterStages: MTLRenderStageFragment]; }
+ 	encodeBarrierUpdates();
+ 	endMetalEncoding(_mtlRenderEncoder);
