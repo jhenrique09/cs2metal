@@ -54,6 +54,14 @@ applies to its tree the patches added since and rebuilds. There are three:
   count, but with them apart the cache's validation reported one block in ten
   as different; with them alike it reports none.
 
+FEXCore's disk cache, which keeps each translated block in a file for later
+runs, is on when `CS2METAL_TRANSLATIONS` names a directory by an absolute
+path ([decision](TRANSLATION_CACHE_DECISION.md)). The host keeps a build's
+translations in a directory named by the build, and in it one named by the
+memory order and the ratio of the time-stamp counter:
+`<directory>/<the executable's UUID>/software-order-125-3/`. The launcher does
+not set the variable yet.
+
 ```
 ┌ guest: x86-64 Linux code, translated by FEXCore ────────────────────────┐
 │ ld.so and glibc 2.31 (rebuilt) · the program and its libraries          │

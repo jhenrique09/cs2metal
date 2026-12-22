@@ -26,6 +26,7 @@
 #include <FEXCore/Config/Config.h>
 #include <FEXCore/Core/Context.h>
 #include <FEXCore/Core/CoreState.h>
+#include <FEXCore/Core/DiskCacheFileMapper.h>
 #include <FEXCore/Core/HostFeatures.h>
 #include <FEXCore/Core/HostTimer.h>
 #include <FEXCore/Core/SignalDelegator.h>
@@ -56,6 +57,8 @@
 #include <sys/sysctl.h>
 #include <sys/ucontext.h>
 #include <mach/mach.h>
+#include <crt_externs.h>
+#include <mach-o/loader.h>
 #include <unistd.h>
 
 using namespace FEXCore::X86State;
@@ -849,10 +852,33 @@ uint64_t cs2fex_guest_trampoline(uint64_t rip) {
 
 extern "C" {
 
+// The identity of this build of the host: the UUID the linker gave its
+// executable, as 32 hexadecimal digits and a NUL, or an empty string. FEXCore
+// is linked in, so two builds that translate differently differ in it.
+void cs2fex_host_id(char *id) {
+    id[0] = 0;
+    const auto *header = (const mach_header_64 *)_NSGetMachExecuteHeader();
+    if (!header || header->magic != MH_MAGIC_64) return;
+    const auto *command = (const load_command *)(header + 1);
+    for (uint32_t i = 0; i < header->ncmds; i++) {
+        if (command->cmd == LC_UUID) {
+            const auto *uuid = (const uuid_command *)command;
+            for (int b = 0; b < 16; b++) snprintf(id + 2 * b, 3, "%02x", uuid->uuid[b]);
+            return;
+        }
+        command = (const load_command *)((const char *)command + command->cmdsize);
+    }
+}
+
 // Starts FEXCore. Returns 0, or -1 when it cannot run here. `range` may be
 // null: FEXCore is then told a page at a time. rdtsc gives the host's counter
-// times tsc_numer / tsc_denom.
-int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host, cs2fex_range_fn range, uint32_t tsc_numer, uint32_t tsc_denom) {
+// times tsc_numer / tsc_denom. `translations`, when not null, is a directory
+// of this build's own, ending in a slash, where FEXCore's disk cache keeps
+// its translations from one run to the next
+// (docs/TRANSLATION_CACHE_DECISION.md); FEX_DISKCACHE=0 in the environment
+// still turns the cache off.
+int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host, cs2fex_range_fn range, uint32_t tsc_numer, uint32_t tsc_denom,
+                const char *translations) {
     LogMan::Throw::InstallHandler([](const char *m) { fprintf(stderr, "cs2metal: FEXCore: %s\n", m); });
     LogMan::Msg::InstallHandler([](LogMan::DebugLevels level, const char *m) {
         if (level <= LogMan::ERROR || getenv("CS2METAL_FEX_LOG")) fprintf(stderr, "cs2metal: FEXCore: %s\n", m);
@@ -874,6 +900,24 @@ int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host, cs2fex_range
     if (const char *off = getenv("CS2METAL_NO_HW_TSO"); !off || !*off || strcmp(off, "0") == 0) {
         auto set = reinterpret_cast<kern_return_t (*)(uint32_t)>(dlsym(RTLD_DEFAULT, "thread_set_x86_64_compat"));
         if (set && set(1) == KERN_SUCCESS) g_hw_tso = set;
+    }
+    if (translations && *translations) {
+        // FEXCore keys what it keeps by its options and the processor's
+        // features. Two things this frontend decides change the code as well
+        // and are not among them, so they name the directory: whether the
+        // processor keeps x86's memory order, without which a block carries
+        // FEXCore's own ordering, and the ratio rdtsc scales the timer by.
+        char kept[64];
+        snprintf(kept, sizeof kept, "%s-order-%u-%u/", g_hw_tso ? "processor" : "software", tsc_numer ? tsc_numer : 1,
+                 tsc_denom ? tsc_denom : 1);
+        FEXCore::Config::Set(FEXCore::Config::CONFIG_DISKCACHE, "1");
+        FEXCore::Config::Set(FEXCore::Config::CONFIG_DISKCACHEPATH, std::string(translations) + kept);
+        // The cache's file is read through a mapping, not a read for every
+        // block: all of it that may ever be, since the file grows.
+        FEXCore::DiskCache::SetFileMapper([](FEXCore::File::File::FileHandleType file, uint64_t size) -> void * {
+            void *at = mmap(nullptr, size, PROT_READ, MAP_SHARED, file, 0);
+            return at == MAP_FAILED ? nullptr : at;
+        });
     }
     static const std::pair<const char *, FEXCore::Config::ConfigOption> env_options[] = {
 #define OPT_BASE(type, group, enum, json, default) {"FEX_" #enum, FEXCore::Config::ConfigOption::CONFIG_##enum},

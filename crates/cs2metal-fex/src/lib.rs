@@ -71,7 +71,9 @@ mod imp {
             range: RangeHandler,
             tsc_numer: u32,
             tsc_denom: u32,
+            translations: *const std::ffi::c_char,
         ) -> i32;
+        fn cs2fex_host_id(id: *mut std::ffi::c_char);
         fn cs2fex_syscall_stub() -> u64;
         fn cs2fex_hostcall_stub() -> u64;
         fn cs2fex_run(rip: u64, rsp: u64, fs: u64) -> u64;
@@ -96,10 +98,26 @@ mod imp {
         hz
     }
 
-    pub fn init(syscall: SyscallHandler, host: HostcallHandler, range: RangeHandler) -> bool {
+    pub fn init(
+        syscall: SyscallHandler,
+        host: HostcallHandler,
+        range: RangeHandler,
+        translations: Option<&std::ffi::CStr>,
+    ) -> bool {
         let (numer, denom) = super::tsc_ratio(counter_hz());
-        // SAFETY: called once, before any guest code runs.
-        unsafe { cs2fex_init(syscall, host, range, numer, denom) == 0 }
+        let translations = translations.map_or(std::ptr::null(), std::ffi::CStr::as_ptr);
+        // SAFETY: called once, before any guest code runs; the string, when
+        // there is one, is copied before the call returns.
+        unsafe { cs2fex_init(syscall, host, range, numer, denom, translations) == 0 }
+    }
+    pub fn host_id() -> Option<String> {
+        let mut id = [0 as std::ffi::c_char; 33];
+        // SAFETY: the frontend writes at most 32 digits and a NUL.
+        unsafe { cs2fex_host_id(id.as_mut_ptr()) };
+        // SAFETY: NUL-terminated by the frontend, or by the array's zeros.
+        let id = unsafe { std::ffi::CStr::from_ptr(id.as_ptr()) };
+        let id = id.to_str().ok()?;
+        (id.len() == 32).then(|| id.to_owned())
     }
     pub fn syscall_stub() -> u64 {
         // SAFETY: reads a value set by init.
@@ -151,8 +169,16 @@ mod imp {
 mod imp {
     use super::{HostcallHandler, RangeHandler, SyscallHandler};
 
-    pub fn init(_: SyscallHandler, _: HostcallHandler, _: RangeHandler) -> bool {
+    pub fn init(
+        _: SyscallHandler,
+        _: HostcallHandler,
+        _: RangeHandler,
+        _: Option<&std::ffi::CStr>,
+    ) -> bool {
         false
+    }
+    pub fn host_id() -> Option<String> {
+        None
     }
     pub fn syscall_stub() -> u64 {
         0
@@ -211,10 +237,24 @@ pub fn tsc_ratio(counter_hz: u64) -> (u32, u32) {
 }
 
 /// Starts FEXCore with the system call and host call handlers, and the one
-/// that names guest mappings. False when this build has no FEXCore or it could
+/// that names guest mappings. `translations`, when given, is a directory of
+/// this build's own, ending in a slash, where FEXCore keeps its translations
+/// from one run to the next. False when this build has no FEXCore or it could
 /// not start.
-pub fn init(syscall: SyscallHandler, host: HostcallHandler, range: RangeHandler) -> bool {
-    imp::init(syscall, host, range)
+pub fn init(
+    syscall: SyscallHandler,
+    host: HostcallHandler,
+    range: RangeHandler,
+    translations: Option<&std::ffi::CStr>,
+) -> bool {
+    imp::init(syscall, host, range, translations)
+}
+
+/// What tells this build of the host from another: 32 hexadecimal digits, the
+/// UUID its linker gave it. FEXCore is linked in, so builds that translate
+/// differently differ in it. `None` without FEXCore.
+pub fn host_id() -> Option<String> {
+    imp::host_id()
 }
 
 /// The guest address of the stub `syscall; ret`, which the guest's system call

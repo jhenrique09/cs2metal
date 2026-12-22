@@ -205,6 +205,25 @@ class PatchableImmediateTests(unittest.TestCase):
         )
 
 
+class TranslationCacheTests(unittest.TestCase):
+    def test_the_cache_is_on_only_where_the_host_names_a_directory(self) -> None:
+        frontend = (PATCHES / "frontend.cpp").read_text()
+        on = frontend.index("FEXCore::Config::Set(FEXCore::Config::CONFIG_DISKCACHE, \"1\");")
+        asked = frontend.rindex("if (translations && *translations) {", 0, on)
+        self.assertLess(on - asked, 1200)
+        # The environment is read after it, so FEX_DISKCACHE=0 still wins.
+        self.assertLess(on, frontend.index("for (const auto &[name, option] : env_options)"))
+
+    def test_the_directory_is_named_by_what_fexcore_does_not_key(self) -> None:
+        # FEXCore keys its files by its options and the processor's features.
+        # The memory order and the time-stamp counter's ratio are the
+        # frontend's, and a block made under one is wrong under another.
+        frontend = (PATCHES / "frontend.cpp").read_text()
+        self.assertIn('"%s-order-%u-%u/", g_hw_tso ? "processor" : "software"', frontend)
+        decided = frontend.index("if (set && set(1) == KERN_SUCCESS) g_hw_tso = set;")
+        self.assertLess(decided, frontend.index('"%s-order-%u-%u/"'))
+
+
 class CounterTests(unittest.TestCase):
     def test_the_counters_are_written_where_the_variable_says(self) -> None:
         # A measurement of what FEXCore compiles cites this variable; the

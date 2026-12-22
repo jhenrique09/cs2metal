@@ -104,7 +104,10 @@ extern "C" fn on_range(addr: u64, range: *mut u64) -> i32 {
 /// Starts FEXCore once.
 pub(crate) fn init() -> bool {
     static STARTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *STARTED.get_or_init(|| cs2metal_fex::init(on_syscall, on_hostcall, on_range))
+    *STARTED.get_or_init(|| {
+        let translations = crate::translations::prepare();
+        cs2metal_fex::init(on_syscall, on_hostcall, on_range, translations.as_deref())
+    })
 }
 
 /// Where an ELF object was put: its load bias, entry, and program headers.

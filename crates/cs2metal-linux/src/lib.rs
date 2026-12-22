@@ -39,6 +39,7 @@ mod syscall;
 mod thread_trace;
 mod threads;
 mod translate;
+mod translations;
 mod vdso;
 mod vulkan;
 
