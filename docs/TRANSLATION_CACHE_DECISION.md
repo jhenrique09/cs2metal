@@ -58,7 +58,12 @@ only where `CS2METAL_TRANSLATIONS` is set by hand.
    from the system call layer's table of guest memory, where it told it a
    page.
 6. The cache's file is read through a mapping, as FEX's own frontend reads
-   it.
+   it, and a thread of the host reads the build's files through once as the
+   game starts. A file the system no longer holds in memory, as after a
+   restart of the Mac, otherwise costs the thread that asks for a block a read
+   from the disk: with none of the dedicated server's 125 MB in memory its
+   lookups took 505 and 523 ms, and with the files read ahead 387 and 395,
+   which is what they take when all of it is in memory.
 7. `FEX_DISKCACHE=0` in the environment turns the cache off whatever the
    launcher asks, and FEXCore's other options for it stay as they are: the
    file stops growing at 1 GiB.

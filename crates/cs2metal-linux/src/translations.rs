@@ -12,6 +12,11 @@
 //! directory to keep them in. A translation is good for the build of the host
 //! that made it, whose translator is linked in, so each build has a directory
 //! of its own there, named by the host's identity, and removes the others'.
+//!
+//! FEXCore maps the files and reads a translation where it lies, so a file
+//! that is not in memory costs the thread that asked a read from the disk for
+//! one block after another. A thread of this module reads the files through
+//! once as the game starts, and they are in memory before most are asked for.
 
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
@@ -63,9 +68,45 @@ pub(crate) fn remove_others(root: &Path, keep: &str) -> usize {
     removed
 }
 
+/// How deep under a build's directory its files are looked for: FEXCore keeps
+/// them two directories down.
+const DEPTH: usize = 4;
+
+/// Reads every file under `dir` through, so that the system holds it in
+/// memory, and returns how many bytes that was. A link is not followed, and
+/// what cannot be read is left out: this only saves reads later.
+pub(crate) fn read_ahead(dir: &Path) -> u64 {
+    fn walk(dir: &Path, depth: usize, buffer: &mut [u8]) -> u64 {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return 0;
+        };
+        let mut bytes = 0;
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() && depth > 0 {
+                bytes += walk(&entry.path(), depth - 1, buffer);
+            } else if kind.is_file() {
+                let Ok(mut file) = std::fs::File::open(entry.path()) else {
+                    continue;
+                };
+                while let Ok(n) = std::io::Read::read(&mut file, buffer) {
+                    if n == 0 {
+                        break;
+                    }
+                    bytes += n as u64;
+                }
+            }
+        }
+        bytes
+    }
+    walk(dir, DEPTH, &mut vec![0; 1 << 20])
+}
+
 /// The directory FEXCore is to keep its translations in, as it takes it: with
-/// a slash at the end. Makes the directory, and removes other builds' on a
-/// thread of its own. `None`, with a line on the standard error when the
+/// a slash at the end. Makes the directory, reads what it holds into memory
+/// and removes other builds', each on a thread of its own. `None`, with a line on the standard error when the
 /// variable asks for a directory that cannot be had, to keep none.
 pub(crate) fn prepare() -> Option<CString> {
     let root = std::env::var(VARIABLE).ok();
@@ -91,6 +132,7 @@ pub(crate) fn prepare() -> Option<CString> {
         std::thread::spawn(move || remove_others(&root, &keep));
     }
     eprintln!("cs2metal: translations are kept in {}", dir.display());
+    std::thread::spawn(move || read_ahead(&dir));
     Some(path)
 }
 
@@ -156,6 +198,38 @@ mod tests {
         assert!(root.join(link).exists());
         // A root that is not there is nothing to remove.
         assert_eq!(remove_others(&root.join("missing"), THIS), 0);
+        std::fs::remove_dir_all(&root).expect("the test directory removed");
+    }
+
+    #[test]
+    fn every_file_a_build_kept_is_read_and_no_link_is_followed() {
+        let root = std::env::temp_dir().join(format!(
+            "cs2metal-translations-read-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let bucket = root.join(THIS).join("options").join("bucket");
+        std::fs::create_dir_all(&bucket).expect("a directory to test with");
+        // Longer than the buffer it is read with, and an index beside it.
+        std::fs::write(bucket.join("translations"), vec![7u8; (1 << 20) + 5])
+            .expect("a file to test with");
+        std::fs::write(bucket.join("index"), [7u8; 11]).expect("a file to test with");
+        // Outside the build's directory, reached only through a link.
+        std::fs::create_dir_all(root.join("elsewhere")).expect("a directory to test with");
+        std::fs::write(root.join("elsewhere").join("file"), [7u8; 100])
+            .expect("a file to test with");
+        std::os::unix::fs::symlink(root.join("elsewhere"), root.join(THIS).join("link"))
+            .expect("a link to test with");
+        std::os::unix::fs::symlink(
+            root.join("elsewhere").join("file"),
+            bucket.join("linked-file"),
+        )
+        .expect("a link to test with");
+
+        assert_eq!(read_ahead(&root.join(THIS)), (1 << 20) + 5 + 11);
+        // A directory that is not there holds nothing to read.
+        assert_eq!(read_ahead(&root.join("missing")), 0);
         std::fs::remove_dir_all(&root).expect("the test directory removed");
     }
 }
