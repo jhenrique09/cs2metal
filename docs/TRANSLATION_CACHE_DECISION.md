@@ -6,9 +6,11 @@ Accepted for the host on 22 December 2026, under the owner's instruction of
 that day to do what could be done, without the screen, of what was left of
 the long frames of a match; a translation cache was on the list put to the
 owner, with what it keeps on disk. **The launcher does not ask for it yet.**
-Whether it does is the owner's to decide once a match of the client has been
-measured with it ([future work](FUTURE_WORK.md)): until then the cache is on
-only where `CS2METAL_TRANSLATIONS` is set by hand.
+The client was measured with it the same day
+([measurement](TRANSLATION_CACHE_CLIENT_MEASUREMENT_2026-12-22.md)), and
+whether the launcher asks is the owner's to decide on that
+([future work](FUTURE_WORK.md)): until then the cache is on only where
+`CS2METAL_TRANSLATIONS` is set by hand.
 
 ## Context
 
@@ -92,8 +94,12 @@ only where `CS2METAL_TRANSLATIONS` is set by hand.
   took 2.7, is active 1.3 to 1.5 s sooner, and takes 75 to 80 ms for the tick
   in which ten bots join where it took 167 to 194.
 - A first run compiles as before and writes as it goes; it is no slower.
+- The client reaches its map in 15 to 16 s where it took 18 to 19, and a
+  burst of new blocks in a match costs its busiest thread 3 to 10 ms where it
+  cost 13 to 42. The pacing of a match of two minutes shows no gain: most of
+  the compiler's time in a match is not compilation.
 - The directory takes room: 145 MB for the dedicated server's 58,000 blocks,
-  and up to 1 GiB and its index for all a client reaches.
+  332 MB for a session of the client, and up to 1 GiB and its index.
 - A new build of the host starts from an empty directory: the first session
   after an update compiles everything once more.
 - Removing the directory, or stopping the game while it writes, costs only
@@ -108,8 +114,13 @@ only where `CS2METAL_TRANSLATIONS` is set by hand.
 
 ## What would change this
 
-- A difference reported by the validation in a boot of the client: the cache
-  stays off until it is explained.
-- A match of the client that is no better with the cache than without.
+- A difference reported by the validation that is not two translations kept
+  under one key. The client's validation reports three blocks of 135,533,
+  each for its size, and each is that: FEXCore keeps every run of code that
+  begins with the same 64 bytes and loads the first whose bytes are the
+  guest's, so a loaded block may cover a shorter run than the compiler would
+  take there.
+- The owner finding that three seconds of a start and shorter bursts are not
+  worth 332 MB: a count of slow frames does not show the cache in a match.
 - A FEXCore whose cache holds positions instead of patched addresses, which
   the project would take with the next pin.
