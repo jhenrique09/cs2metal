@@ -134,6 +134,16 @@ impl Map {
     fn prot_at(&self, addr: u64) -> Option<u8> {
         self.overlapping(addr, addr + 1).next().map(|(_, _, p)| p)
     }
+
+    /// The executable range `addr` is in, as (start, end, whether the guest
+    /// may write to it): one mapping, or the part of one that a change of
+    /// protection left.
+    fn code_range(&self, addr: u64) -> Option<(u64, u64, bool)> {
+        self.overlapping(addr, addr + 1)
+            .next()
+            .filter(|&(_, _, p)| p & PROT_EXEC != 0)
+            .map(|(s, e, p)| (s, e, p & PROT_WRITE != 0))
+    }
 }
 
 static MAP: Mutex<Option<Map>> = Mutex::new(None);
@@ -146,6 +156,21 @@ pub(crate) fn is_guest_code(addr: u64) -> bool {
         .as_ref()
         .and_then(|m| m.prot_at(addr))
         .is_some_and(|p| p & PROT_EXEC != 0)
+}
+
+/// The executable guest range `addr` is in, as (start, end, whether the guest
+/// may write to it), for the translator, which reads guest code only inside
+/// the range it is told. `None` when the address is not executable guest
+/// memory, and also while another thread changes the table: the translator
+/// asks with its own lock held, the one a change of the table takes to drop
+/// translations, so waiting here could wait for ever.
+pub(crate) fn code_range(addr: u64) -> Option<(u64, u64, bool)> {
+    let guard = match MAP.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+    };
+    guard.as_ref()?.code_range(addr)
 }
 
 fn with_map<T>(f: impl FnOnce(&mut Map) -> T) -> T {
@@ -491,6 +516,50 @@ mod tests {
         assert_eq!(m.host_prot(0x10000), Some(3));
         m.remove(0x10000, 0x20000);
         assert_eq!(m.host_prot(0x10000), None);
+    }
+
+    #[test]
+    fn the_translator_is_told_the_whole_of_an_executable_mapping() {
+        let mut m = Map::default();
+        m.insert(0x7000_0000_0000, 0x7000_0003_0000, PROT_READ | PROT_EXEC);
+        m.insert(0x7000_0003_0000, 0x7000_0004_0000, PROT_READ);
+        m.insert(
+            0x7000_0004_0000,
+            0x7000_0005_0000,
+            PROT_READ | PROT_WRITE | PROT_EXEC,
+        );
+        // A block that crosses pages of one mapping lies in one range.
+        assert_eq!(
+            m.code_range(0x7000_0001_2345),
+            Some((0x7000_0000_0000, 0x7000_0003_0000, false))
+        );
+        // Memory the guest may write to is said to be: code made at run time.
+        assert_eq!(
+            m.code_range(0x7000_0004_0000),
+            Some((0x7000_0004_0000, 0x7000_0005_0000, true))
+        );
+        // Not code, and not mapped.
+        assert_eq!(m.code_range(0x7000_0003_0000), None);
+        assert_eq!(m.code_range(0x7000_0005_0000), None);
+        // What a change of protection left of a mapping is a range of its own.
+        m.insert(0x7000_0001_0000, 0x7000_0002_0000, PROT_READ);
+        assert_eq!(
+            m.code_range(0x7000_0000_0fff),
+            Some((0x7000_0000_0000, 0x7000_0001_0000, false))
+        );
+        assert_eq!(m.code_range(0x7000_0001_0000), None);
+    }
+
+    #[test]
+    fn the_translator_is_not_made_to_wait_for_the_table() {
+        // A thread that changes the table holds it while it drops
+        // translations, which waits for the translator: the translator's
+        // question must come back at once, without an answer.
+        let held = MAP
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(code_range(0x7000_0000_0000), None);
+        drop(held);
     }
 
     /// Only where host pages are 16 KiB: in an x86-64 process, with 4 KiB

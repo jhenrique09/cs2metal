@@ -32,6 +32,13 @@ pub type SyscallHandler = extern "C" fn(&mut Frame) -> u64;
 /// guest's sixteen general registers in FEXCore's order, and its xmm0 to xmm15.
 pub type HostcallHandler = extern "C" fn(u64, *mut u64, *mut u128);
 
+/// Names the executable guest mapping an address is in: writes its start and
+/// end to the two words it is given and returns 1 when the guest may write to
+/// it and 0 when not, or returns -1 when the address is in none or the answer
+/// cannot be had now. FEXCore's decoder reads guest code only inside the range
+/// it is told, and its disk cache takes a block only if all of it lies in one.
+pub type RangeHandler = extern "C" fn(u64, *mut u64) -> i32;
+
 /// FEXCore's order of the general registers: the x86 encoding's.
 pub mod reg {
     pub const RAX: usize = 0;
@@ -55,12 +62,13 @@ pub const fn available() -> bool {
 
 #[cfg(cs2metal_fex)]
 mod imp {
-    use super::{HostcallHandler, SyscallHandler};
+    use super::{HostcallHandler, RangeHandler, SyscallHandler};
 
     unsafe extern "C" {
         fn cs2fex_init(
             syscall: SyscallHandler,
             host: HostcallHandler,
+            range: RangeHandler,
             tsc_numer: u32,
             tsc_denom: u32,
         ) -> i32;
@@ -88,10 +96,10 @@ mod imp {
         hz
     }
 
-    pub fn init(syscall: SyscallHandler, host: HostcallHandler) -> bool {
+    pub fn init(syscall: SyscallHandler, host: HostcallHandler, range: RangeHandler) -> bool {
         let (numer, denom) = super::tsc_ratio(counter_hz());
         // SAFETY: called once, before any guest code runs.
-        unsafe { cs2fex_init(syscall, host, numer, denom) == 0 }
+        unsafe { cs2fex_init(syscall, host, range, numer, denom) == 0 }
     }
     pub fn syscall_stub() -> u64 {
         // SAFETY: reads a value set by init.
@@ -141,9 +149,9 @@ mod imp {
 
 #[cfg(not(cs2metal_fex))]
 mod imp {
-    use super::{HostcallHandler, SyscallHandler};
+    use super::{HostcallHandler, RangeHandler, SyscallHandler};
 
-    pub fn init(_: SyscallHandler, _: HostcallHandler) -> bool {
+    pub fn init(_: SyscallHandler, _: HostcallHandler, _: RangeHandler) -> bool {
         false
     }
     pub fn syscall_stub() -> u64 {
@@ -202,10 +210,11 @@ pub fn tsc_ratio(counter_hz: u64) -> (u32, u32) {
     ((NANOS / a) as u32, hz / a as u32)
 }
 
-/// Starts FEXCore with the system call and host call handlers. False when this
-/// build has no FEXCore or it could not start.
-pub fn init(syscall: SyscallHandler, host: HostcallHandler) -> bool {
-    imp::init(syscall, host)
+/// Starts FEXCore with the system call and host call handlers, and the one
+/// that names guest mappings. False when this build has no FEXCore or it could
+/// not start.
+pub fn init(syscall: SyscallHandler, host: HostcallHandler, range: RangeHandler) -> bool {
+    imp::init(syscall, host, range)
 }
 
 /// The guest address of the stub `syscall; ret`, which the guest's system call

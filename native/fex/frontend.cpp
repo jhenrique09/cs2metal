@@ -42,6 +42,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <map>
 #include <mutex>
@@ -74,6 +75,11 @@ typedef uint64_t (*cs2fex_syscall_fn)(Cs2SyscallFrame *frame);
 // xmm0, rdx) itself.
 typedef void (*cs2fex_hostcall_fn)(uint64_t id, uint64_t *regs, __uint128_t *xmm);
 
+// The executable guest mapping `addr` is in: its start and end go to `range`,
+// and the result is 1 when the guest may write to it and 0 when not; -1 when
+// the address is in none, or the layer cannot say now.
+typedef int (*cs2fex_range_fn)(uint64_t addr, uint64_t *range);
+
 }  // extern "C"
 
 namespace {
@@ -84,6 +90,7 @@ const uint8_t HOSTCALL_INSN[2 + 32] = {0x0f, 0x3f, 'c', 's', '2', 'm', 'e', 't',
 
 FEXCore::Context::Context *g_ctx;
 cs2fex_syscall_fn g_syscall;
+cs2fex_range_fn g_range;
 cs2fex_hostcall_fn g_hostcall;
 uint64_t g_stubs;
 // thread_set_x86_64_compat, while the processor keeps x86's memory order for
@@ -225,13 +232,53 @@ void handle_syscall(FEXCore::Core::CpuStateFrame *Frame) {
     if (t && t->leaving) S.rip = g_stubs + STUB_HLT;
 }
 
+// The executable guest mapping an address is in, as the system call layer
+// knows it. A thread remembers the last few it was told; g_ranges_changed
+// counts the times cs2fex_invalidate was called, which the layer does before
+// any change to memory that holds guest code, so a remembered mapping is
+// forgotten before it can be wrong.
+std::atomic<uint64_t> g_ranges_changed {1};
+
+struct KnownRanges {
+    struct Range {
+        uint64_t base, end;
+        bool writable;
+    };
+    uint64_t as_of = 0;
+    size_t next = 0;
+    std::array<Range, 8> ranges {};
+};
+thread_local KnownRanges t_ranges;
+
 class Syscalls final : public FEXCore::HLE::SyscallHandler {
 public:
     void HandleSyscall(FEXCore::Core::CpuStateFrame *Frame) override { handle_syscall(Frame); }
+    // FEXCore's decoder reads guest code only inside the range it is told,
+    // and its disk cache takes a block only if the whole of it lies in one:
+    // told a page at a time, the cache missed every block that crosses a
+    // page, a tenth of them and the largest. Where the layer does not know
+    // the address as executable guest memory (the stubs and trampolines of
+    // this file, or its table is being changed), the answer is the page.
     FEXCore::HLE::ExecutableRangeInfo QueryGuestExecutableRange(FEXCore::Core::InternalThreadState *,
                                                                 uint64_t Address) override {
         constexpr uint64_t page = 0x1000;
         if (Address < 0x100000000ull) return {Address & ~(page - 1), 0, false};
+        if (g_range) {
+            auto &known = t_ranges;
+            const uint64_t now = g_ranges_changed.load(std::memory_order_acquire);
+            if (known.as_of != now) {
+                known.ranges.fill({});
+                known.as_of = now;
+            }
+            for (const auto &r : known.ranges)
+                if (Address >= r.base && Address < r.end) return {r.base, r.end - r.base, r.writable};
+            uint64_t found[2];
+            if (const int writable = g_range(Address, found); writable >= 0 && found[0] <= Address && Address < found[1]) {
+                known.ranges[known.next] = {found[0], found[1], writable != 0};
+                known.next = (known.next + 1) % known.ranges.size();
+                return {found[0], found[1] - found[0], writable != 0};
+            }
+        }
         return {Address & ~(page - 1), page, true};
     }
     std::optional<FEXCore::ExecutableFileSectionInfo> LookupExecutableFileSection(FEXCore::Core::InternalThreadState *,
@@ -802,9 +849,10 @@ uint64_t cs2fex_guest_trampoline(uint64_t rip) {
 
 extern "C" {
 
-// Starts FEXCore. Returns 0, or -1 when it cannot run here. rdtsc gives the
-// host's counter times tsc_numer / tsc_denom.
-int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host, uint32_t tsc_numer, uint32_t tsc_denom) {
+// Starts FEXCore. Returns 0, or -1 when it cannot run here. `range` may be
+// null: FEXCore is then told a page at a time. rdtsc gives the host's counter
+// times tsc_numer / tsc_denom.
+int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host, cs2fex_range_fn range, uint32_t tsc_numer, uint32_t tsc_denom) {
     LogMan::Throw::InstallHandler([](const char *m) { fprintf(stderr, "cs2metal: FEXCore: %s\n", m); });
     LogMan::Msg::InstallHandler([](LogMan::DebugLevels level, const char *m) {
         if (level <= LogMan::ERROR || getenv("CS2METAL_FEX_LOG")) fprintf(stderr, "cs2metal: FEXCore: %s\n", m);
@@ -815,6 +863,7 @@ int cs2fex_init(cs2fex_syscall_fn syscall, cs2fex_hostcall_fn host, uint32_t tsc
     });
     g_syscall = syscall;
     g_hostcall = host;
+    g_range = range;
     FEXCore::Threads::Thread::SetInternalPointers({.CreateThread = create_host_thread, .CleanupAfterFork = [] {}});
     FEXCore::Config::Initialize();
     FEXCore::Config::Set(FEXCore::Config::CONFIG_SOFTWARERNG, "1");
@@ -957,6 +1006,7 @@ uint64_t *cs2fex_regs(void) { return t_thread ? t_thread->fex->CurrentFrame->Sta
 
 // Drops every translation of guest code in [addr, addr + len).
 void cs2fex_invalidate(uint64_t addr, uint64_t len) {
+    g_ranges_changed.fetch_add(1, std::memory_order_release);
     if (!g_ctx) return;
     std::scoped_lock lk(g_ctx->GetCodeInvalidationMutex());
     g_ctx->InvalidateCodeBuffersCodeRange(addr, len);

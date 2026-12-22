@@ -85,6 +85,13 @@ guest's view (every mapped 4 KiB page and its protection) in a table of its own:
 - A host page is mapped while one of its guest pages is.
 - Every change to memory that holds or may hold code drops FEXCore's translations
   of it.
+- FEXCore is told, of an address it is about to decode, the whole executable
+  mapping the address is in, from the table. It reads guest code only inside the
+  range it is told, and its disk cache takes a block only if all of it lies in
+  one: told a page at a time, as it was until 22 December 2026, the cache missed
+  every block that crosses a page. A thread remembers the last mappings it was
+  told until memory that holds code changes; an address the table does not know
+  as code (the frontend's own stubs) is answered with its page, as before.
 
 ## Host calls
 

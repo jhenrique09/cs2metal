@@ -89,10 +89,22 @@ extern "C" fn on_hostcall(id: u64, regs: *mut u64, xmm: *mut u128) {
     crate::hostcall::call(id, regs, xmm);
 }
 
+extern "C" fn on_range(addr: u64, range: *mut u64) -> i32 {
+    let Some((start, end, writable)) = gmem::code_range(addr) else {
+        return -1;
+    };
+    // SAFETY: the frontend passes two words of its own to write.
+    unsafe {
+        range.write(start);
+        range.add(1).write(end);
+    }
+    i32::from(writable)
+}
+
 /// Starts FEXCore once.
 pub(crate) fn init() -> bool {
     static STARTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *STARTED.get_or_init(|| cs2metal_fex::init(on_syscall, on_hostcall))
+    *STARTED.get_or_init(|| cs2metal_fex::init(on_syscall, on_hostcall, on_range))
 }
 
 /// Where an ELF object was put: its load bias, entry, and program headers.
