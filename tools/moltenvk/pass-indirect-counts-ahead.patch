@@ -1,0 +1,282 @@
+Converts the indirect buffer of a draw that takes its count from a buffer
+before the Metal render pass begins, where MoltenVK converted it at the draw.
+Metal has no such draw, so for vkCmdDrawIndirectCount and
+vkCmdDrawIndexedIndirectCount MoltenVK runs a compute pass that copies the
+commands the count allows and empties the rest. At the draw, that means ending
+the Metal render pass, encoding the compute pass, and beginning a render pass
+again that loads every attachment the first one just stored. Counter-Strike 2
+draws the world through nine such draws a frame at a still view of de_dust2,
+in renderings to the full-size colour and depth targets: seventeen of the
+frame's 113 Metal passes, and with them a quarter of the time the GPU takes
+for it (docs/INDIRECT_COUNT_MEASUREMENT_2026-12-22.md).
+
+vkCmdBeginRendering already looks ahead in the command buffer for the
+renderings that will go on in its Metal render pass (merge-renderings.patch).
+It now lets each command of those renderings encode what it needs done before
+the pass begins, and the two indirect draws with a count convert their buffers
+there, in one compute pass for all of them, and remember the result for the
+draw. No command inside a rendering writes a buffer, and between renderings
+that share a pass there are only commands that set state and barriers of
+images, so the buffers hold at that point what they hold at the draw. A draw
+the look-ahead did not see (in a secondary command buffer, or with immediate
+encoding) converts at the draw as before. MVK_CONFIG_INDIRECT_COUNTS_AHEAD=0
+in the environment turns it off.
+
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCmdDraw.h b/MoltenVK/MoltenVK/Commands/MVKCmdDraw.h
+index bdc7bad..a3ec1f0 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCmdDraw.h
++++ b/MoltenVK/MoltenVK/Commands/MVKCmdDraw.h
+@@ -166,6 +166,7 @@ public:
+ 						uint32_t stride);
+ 
+ 	void encode(MVKCommandEncoder* cmdEncoder) override;
++	void encodeAheadOfRendering(MVKCommandEncoder* cmdEncoder) override;
+ 
+ protected:
+ 	MVKCommandTypePool<MVKCommand>* getTypePool(MVKCommandPool* cmdPool) override;
+@@ -211,6 +212,7 @@ public:
+ 
+ 	void encode(MVKCommandEncoder* cmdEncoder) override;
+ 	void encode(MVKCommandEncoder* cmdEncoder, const MVKIndexMTLBufferBinding& ibbOrig);
++	void encodeAheadOfRendering(MVKCommandEncoder* cmdEncoder) override;
+ 
+ protected:
+ 	MVKCommandTypePool<MVKCommand>* getTypePool(MVKCommandPool* cmdPool) override;
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm b/MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm
+index d045297..a01c86b 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm
+@@ -655,11 +655,13 @@
+ 		id<MTLBuffer> countBuffer,
+ 		VkDeviceSize countBufferOffset,
+ 		uint32_t drawCount,
+-		bool indexed) {
++		bool indexed,
++		bool isInRendering = true) {
+ 	VkDeviceSize commandSize = indexed ? sizeof(MTLDrawIndexedPrimitivesIndirectArguments) : sizeof(MTLDrawPrimitivesIndirectArguments);
+ 	auto* convertedBuffer = cmdEncoder->getTempMTLBuffer(commandSize * drawCount, true);
+ 
+-	cmdEncoder->encodeStoreActions(true);
++	// Ahead of the rendering there is no Metal render pass to end, and none to begin again.
++	if (isInRendering) { cmdEncoder->encodeStoreActions(true); }
+ 	auto* computeEncoder = cmdEncoder->getMTLComputeEncoder(kMVKCommandUseDrawIndirectConvertBuffers);
+ 	MVKMetalComputeCommandEncoderState& state = cmdEncoder->getMtlCompute();
+ 	id<MTLComputePipelineState> pipeline = cmdEncoder->getCommandEncodingPool()->getCmdDrawIndirectCountConvertBuffersMTLComputePipelineState(indexed);
+@@ -678,7 +680,7 @@
+ 		[computeEncoder dispatchThreadgroups: MTLSizeMake(mvkCeilingDivide<NSUInteger>(drawCount, threadWidth), 1, 1)
+ 						  threadsPerThreadgroup: MTLSizeMake(threadWidth, 1, 1)];
+ 	}
+-	cmdEncoder->beginMetalRenderPass(kMVKCommandUseRestartSubpass);
++	if (isInRendering) { cmdEncoder->beginMetalRenderPass(kMVKCommandUseRestartSubpass); }
+ 	return convertedBuffer;
+ }
+ 
+@@ -864,6 +866,23 @@ static void bindIndirectZeroDivisorVertexBuffers(MVKCommandEncoder* cmdEncoder,
+ 	diiCmd.encode(cmdEncoder, ibb);
+ }
+ 
++// Where vkCmdBeginRendering can see this draw coming, it converts the draw's indirect buffer by
++// its count before the Metal render pass begins: no command within a rendering writes a buffer,
++// so the buffers hold then what they hold at the draw, and the pass need not end for the compute.
++void MVKCmdDrawIndirect::encodeAheadOfRendering(MVKCommandEncoder* cmdEncoder) {
++	if (_mtlCountBuffer && _drawCount > 0) {
++		cmdEncoder->setIndirectCountConversion(this, encodeIndirectCountConversion(cmdEncoder,
++				_mtlIndirectBuffer,
++				_mtlIndirectBufferOffset,
++				_mtlIndirectBufferStride,
++				_mtlCountBuffer,
++				_mtlCountBufferOffset,
++				_drawCount,
++				false,
++				false));
++	}
++}
++
+ void MVKCmdDrawIndirect::encode(MVKCommandEncoder* cmdEncoder) {
+ 
+ 	cmdEncoder->restartMetalRenderPassIfNeeded();
+@@ -872,14 +891,17 @@ static void bindIndirectZeroDivisorVertexBuffers(MVKCommandEncoder* cmdEncoder,
+ 	uint32_t indirectBufferStride = _mtlIndirectBufferStride;
+ 
+ 	if (_mtlCountBuffer && _drawCount > 0) {
+-		auto* convertedBuffer = encodeIndirectCountConversion(cmdEncoder,
+-				indirectBuffer,
+-				indirectBufferOffset,
+-				indirectBufferStride,
+-				_mtlCountBuffer,
+-				_mtlCountBufferOffset,
+-				_drawCount,
+-				false);
++		auto* convertedBuffer = cmdEncoder->getIndirectCountConversion(this);
++		if ( !convertedBuffer ) {
++			convertedBuffer = encodeIndirectCountConversion(cmdEncoder,
++					indirectBuffer,
++					indirectBufferOffset,
++					indirectBufferStride,
++					_mtlCountBuffer,
++					_mtlCountBufferOffset,
++					_drawCount,
++					false);
++		}
+ 		indirectBuffer = convertedBuffer->_mtlBuffer;
+ 		indirectBufferOffset = convertedBuffer->_offset;
+ 		indirectBufferStride = sizeof(MTLDrawPrimitivesIndirectArguments);
+@@ -1213,6 +1235,23 @@ static void bindIndirectZeroDivisorVertexBuffers(MVKCommandEncoder* cmdEncoder,
+ 	return VK_SUCCESS;
+ }
+ 
++// Where vkCmdBeginRendering can see this draw coming, it converts the draw's indirect buffer by
++// its count before the Metal render pass begins: no command within a rendering writes a buffer,
++// so the buffers hold then what they hold at the draw, and the pass need not end for the compute.
++void MVKCmdDrawIndexedIndirect::encodeAheadOfRendering(MVKCommandEncoder* cmdEncoder) {
++	if (_mtlCountBuffer && _drawCount > 0) {
++		cmdEncoder->setIndirectCountConversion(this, encodeIndirectCountConversion(cmdEncoder,
++				_mtlIndirectBuffer,
++				_mtlIndirectBufferOffset,
++				_mtlIndirectBufferStride,
++				_mtlCountBuffer,
++				_mtlCountBufferOffset,
++				_drawCount,
++				true,
++				false));
++	}
++}
++
+ void MVKCmdDrawIndexedIndirect::encode(MVKCommandEncoder* cmdEncoder) {
+ 	cmdEncoder->restartMetalRenderPassIfNeeded();
+ 	encode(cmdEncoder, cmdEncoder->getVkGraphics()._indexBuffer);
+@@ -1224,14 +1263,17 @@ static void bindIndirectZeroDivisorVertexBuffers(MVKCommandEncoder* cmdEncoder,
+ 	VkDeviceSize indirectBufferOffset = _mtlIndirectBufferOffset;
+ 	uint32_t indirectBufferStride = _mtlIndirectBufferStride;
+ 	if (_mtlCountBuffer && _drawCount > 0) {
+-		auto* convertedBuffer = encodeIndirectCountConversion(cmdEncoder,
+-				indirectBuffer,
+-				indirectBufferOffset,
+-				indirectBufferStride,
+-				_mtlCountBuffer,
+-				_mtlCountBufferOffset,
+-				_drawCount,
+-				true);
++		auto* convertedBuffer = cmdEncoder->getIndirectCountConversion(this);
++		if ( !convertedBuffer ) {
++			convertedBuffer = encodeIndirectCountConversion(cmdEncoder,
++					indirectBuffer,
++					indirectBufferOffset,
++					indirectBufferStride,
++					_mtlCountBuffer,
++					_mtlCountBufferOffset,
++					_drawCount,
++					true);
++		}
+ 		indirectBuffer = convertedBuffer->_mtlBuffer;
+ 		indirectBufferOffset = convertedBuffer->_offset;
+ 		indirectBufferStride = sizeof(MTLDrawIndexedPrimitivesIndirectArguments);
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommand.h b/MoltenVK/MoltenVK/Commands/MVKCommand.h
+index 525e87f..2c4cc1d 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommand.h
++++ b/MoltenVK/MoltenVK/Commands/MVKCommand.h
+@@ -86,6 +86,12 @@ public:
+ 	 */
+ 	virtual bool isImageBarrierApartFrom(const VkRenderingInfo* pRenderingInfo) { return false; }
+ 
++	/**
++	 * Encodes, before the Metal render pass this command draws in begins, what the command would
++	 * otherwise have to end that pass for (see indirect counts ahead in MVKCommandEncoder).
++	 */
++	virtual void encodeAheadOfRendering(MVKCommandEncoder* cmdEncoder) {}
++
+ protected:
+ 	friend MVKCommandBuffer;
+ 
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h
+index 5380c0a..2c3982f 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h
+@@ -455,6 +455,12 @@ public:
+     /** Get a temporary MTLBuffer that will be returned to a pool after the command buffer is finished. */
+     const MVKMTLBufferAllocation* getTempMTLBuffer(NSUInteger length, bool isPrivate = false, bool isDedicated = false);
+ 
++	/** Records the indirect buffer converted by its count, ahead of the rendering, for the specified draw command. */
++	void setIndirectCountConversion(MVKCommand* drawCmd, const MVKMTLBufferAllocation* convertedBuffer);
++
++	/** Returns the indirect buffer converted ahead of the rendering for the specified draw command, or nullptr. */
++	const MVKMTLBufferAllocation* getIndirectCountConversion(MVKCommand* drawCmd);
++
+ 	/** Copy the bytes to a temporary MTLBuffer that will be returned to a pool after the command buffer is finished. */
+ 	const MVKMTLBufferAllocation* copyToTempMTLBufferAllocation(const void* bytes, NSUInteger length, bool isDedicated = false);
+ 
+@@ -538,6 +544,7 @@ protected:
+ 	void setSubpass(MVKCommand* passCmd, VkSubpassContents subpassContents, uint32_t subpassIndex, MVKCommandUse cmdUse);
+ 	MVKCommand* getNextMergeableRendering(MVKCommand* endRendCmd, const VkRenderingInfo* pRenderingInfo);
+ 	VkExtent2D getMergedRenderingReach(MVKCommand* beginRendCmd, const VkRenderingInfo* pRenderingInfo);
++	void encodeAheadOfRenderings(MVKCommand* beginRendCmd, const VkRenderingInfo* pRenderingInfo);
+ 	void clearRenderArea(MVKCommandUse cmdUse);
+ 	bool hasMoreMultiviewPasses();
+ 	void beginNextMultiviewPass();
+@@ -557,6 +564,7 @@ protected:
+ 
+ 	VkRect2D _renderArea;
+ 	VkExtent2D _mergedRenderingReach;
++	MVKSmallVector<std::pair<MVKCommand*, const MVKMTLBufferAllocation*>, 16> _indirectCountConversions;
+ 	const VkRenderingInfo* _pRenderingInfo;
+ 	MVKCommand* _lastMultiviewPassCmd;
+     MVKActivatedQueries* _pActivatedQueries;
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
+index a287853..9bbf3df 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
+@@ -554,6 +554,46 @@ static bool mvkCanContinueRendering(const VkRenderingInfo* pFirst, const VkRende
+ 	return reach;
+ }
+ 
++#pragma mark Indirect counts ahead
++
++// Metal has no draw that takes its count from a buffer, so vkCmdDrawIndirectCount and
++// vkCmdDrawIndexedIndirectCount convert their indirect buffer in a compute pass. Encoded at the
++// draw, that ends the Metal render pass and begins another, which stores and loads every
++// attachment. Encoded before the pass begins, it costs one compute pass for all the draws.
++// MVK_CONFIG_INDIRECT_COUNTS_AHEAD=0 turns it off.
++static bool mvkConvertsIndirectCountsAhead() {
++	static const bool ahead = []{
++		const char* cfg = getenv("MVK_CONFIG_INDIRECT_COUNTS_AHEAD");
++		return !(cfg && cfg[0] == '0');
++	}();
++	return ahead;
++}
++
++// Lets the commands of the specified rendering, and of the renderings that can go on in its
++// Metal render pass, encode what they need done before that pass begins.
++void MVKCommandEncoder::encodeAheadOfRenderings(MVKCommand* beginRendCmd, const VkRenderingInfo* pRenderingInfo) {
++	_indirectCountConversions.clear();
++	if ( !mvkConvertsIndirectCountsAhead() ) { return; }
++
++	MVKCommand* cmd = beginRendCmd;
++	while (cmd) {
++		for (cmd = cmd->_next; cmd && !cmd->isEndRendering(); cmd = cmd->_next) { cmd->encodeAheadOfRendering(this); }
++		cmd = cmd ? getNextMergeableRendering(cmd, pRenderingInfo) : nullptr;
++		if (cmd) { pRenderingInfo = cmd->getBeginRenderingInfo(); }
++	}
++}
++
++void MVKCommandEncoder::setIndirectCountConversion(MVKCommand* drawCmd, const MVKMTLBufferAllocation* convertedBuffer) {
++	_indirectCountConversions.push_back({drawCmd, convertedBuffer});
++}
++
++const MVKMTLBufferAllocation* MVKCommandEncoder::getIndirectCountConversion(MVKCommand* drawCmd) {
++	for (auto& icc : _indirectCountConversions) {
++		if (icc.first == drawCmd) { return icc.second; }
++	}
++	return nullptr;
++}
++
+ void MVKCommandEncoder::beginRendering(MVKCommand* rendCmd, const VkRenderingInfo* pRenderingInfo) {
+ 
+ 	VkSubpassContents contents = (mvkIsAnyFlagEnabled(pRenderingInfo->flags, VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT)
+@@ -613,6 +653,7 @@ static bool mvkCanContinueRendering(const VkRenderingInfo* pFirst, const VkRende
+ 	} else {
+ 		_hasRemappedRenderingAttachments = false;
+ 		_mergedRenderingReach = getMergedRenderingReach(rendCmd, pRenderingInfo);
++		encodeAheadOfRenderings(rendCmd, pRenderingInfo);
+ 		beginRenderpass(rendCmd, contents, mvkRP, mvkFB,
+ 						pRenderingInfo->renderArea,
+ 						MVKArrayRef(clearValues, attCnt),

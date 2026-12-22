@@ -112,6 +112,7 @@ class BuildTests(unittest.TestCase):
             [
                 "invariant-position.patch",
                 "merge-renderings.patch",
+                "pass-indirect-counts-ahead.patch",
                 "shader-write-on-first-storage-use.patch",
                 "zero-new-render-targets.patch",
             ],
@@ -141,6 +142,34 @@ class BuildTests(unittest.TestCase):
         # Only where passes cost what they do on Apple GPUs, and with a way back.
         self.assertIn("getMetalFeatures().tileBasedDeferredRendering", patch)
         self.assertIn("MVK_CONFIG_MERGE_RENDERINGS", patch)
+
+    def test_an_indirect_count_is_converted_before_the_pass_begins(self) -> None:
+        # At the draw, the conversion ends the Metal render pass and begins
+        # another: seventeen of a frame's 113 Metal passes in the game
+        # (docs/INDIRECT_COUNT_MEASUREMENT_2026-12-22.md).
+        patch = (PATCHES / "pass-indirect-counts-ahead.patch").read_text()
+        self.assertIn("+++ b/MoltenVK/MoltenVK/Commands/MVKCmdDraw.mm", patch)
+        # The beginning of a rendering lets the commands it can see encode ahead of the pass,
+        # through the renderings that will go on in the same pass.
+        self.assertIn("+\t\tencodeAheadOfRenderings(rendCmd, pRenderingInfo);", patch)
+        self.assertIn(
+            "+\t\tfor (cmd = cmd->_next; cmd && !cmd->isEndRendering(); cmd = cmd->_next) { cmd->encodeAheadOfRendering(this); }",
+            patch,
+        )
+        self.assertIn("+\t\tcmd = cmd ? getNextMergeableRendering(cmd, pRenderingInfo) : nullptr;", patch)
+        # Both draws with a count convert there, without a render pass to end or begin again.
+        self.assertIn("+void MVKCmdDrawIndirect::encodeAheadOfRendering(MVKCommandEncoder* cmdEncoder) {", patch)
+        self.assertIn("+void MVKCmdDrawIndexedIndirect::encodeAheadOfRendering(MVKCommandEncoder* cmdEncoder) {", patch)
+        self.assertIn("+\tif (isInRendering) { cmdEncoder->encodeStoreActions(true); }", patch)
+        self.assertIn(
+            "+\tif (isInRendering) { cmdEncoder->beginMetalRenderPass(kMVKCommandUseRestartSubpass); }", patch
+        )
+        # The draw uses what was converted for it, and converts as before if nothing was.
+        self.assertIn("+\t\tauto* convertedBuffer = cmdEncoder->getIndirectCountConversion(this);", patch)
+        self.assertIn("+\t\tif ( !convertedBuffer ) {", patch)
+        # The conversions of one pass do not outlive it, and there is a way back.
+        self.assertIn("+\t_indirectCountConversions.clear();", patch)
+        self.assertIn("MVK_CONFIG_INDIRECT_COUNTS_AHEAD", patch)
 
     def test_new_render_targets_are_cleared_to_zero(self) -> None:
         # An Apple GPU hands out a new texture holding magenta (NaN in float

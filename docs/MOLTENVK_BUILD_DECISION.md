@@ -71,6 +71,10 @@ newer MoltenVK than the SDK's" of [future work](FUTURE_WORK.md).
    pass of the one before it when it draws to the same attachments: the game
    makes about 124 renderings a frame, and each pass costs an Apple GPU a
    fixed time ([decision](RENDER_PASS_MERGE_DECISION.md)).
+   The fifth, of 22 December 2026, converts the indirect buffer of a draw that
+   takes its count from a buffer before the Metal render pass begins, where
+   MoltenVK ended the pass at the draw and began another: seventeen of the
+   113 passes of a frame ([decision](INDIRECT_COUNT_DECISION.md)).
 
 ## Consequences
 
