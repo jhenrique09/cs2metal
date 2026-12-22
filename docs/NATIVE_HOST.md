@@ -37,11 +37,17 @@ is as before and refuses to run guest code.
 
 FEXCore is FEX's at a pinned commit, with the macOS port's patch and then the
 patches of `native/fex/`, cs2metal's own. Run again, `tools/fex-build.sh`
-applies to its tree the patches added since and rebuilds. There is one:
-`interrupt-check-off.patch` leaves out a store that the port had every
-translated block make to a page of the thread's state, for a way of stopping
-threads that this frontend does not use
-([measurement](JIT_INTERRUPT_CHECK_MEASUREMENT_2026-12-22.md)).
+applies to its tree the patches added since and rebuilds. There are two:
+
+- `interrupt-check-off.patch` leaves out a store that the port had every
+  translated block make to a page of the thread's state, for a way of stopping
+  threads that this frontend does not use
+  ([measurement](JIT_INTERRUPT_CHECK_MEASUREMENT_2026-12-22.md)).
+- `tsc-without-host-address.patch` reads the guest's time-stamp counter from
+  the host's timer alone. The port also loads an offset from an address the
+  frontend gives; this frontend has none to add, and the address it gave, of a
+  zero in its own image, made every block that reads the counter good for one
+  run of the host only.
 
 ```
 ┌ guest: x86-64 Linux code, translated by FEXCore ────────────────────────┐

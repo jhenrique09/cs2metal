@@ -158,5 +158,22 @@ class InterruptCheckTests(unittest.TestCase):
         self.assertNotIn("InterruptFaultPage", frontend)
 
 
+class TimeStampCounterTests(unittest.TestCase):
+    def test_a_block_that_reads_the_counter_holds_no_address_of_the_host(self) -> None:
+        # The port loads an offset from an address the frontend gives. The
+        # address of anything in the host is another at the next start, and
+        # FEXCore's disk cache keeps the block from one run to the next.
+        patch = (PATCHES / "tsc-without-host-address.patch").read_text()
+        self.assertIn("+++ b/FEXCore/Source/Interface/Core/JIT/ALUOps.cpp", patch)
+        self.assertIn("+    if (FEXCore::TSCTimer.OffsetAddr == 0) {\n", patch)
+        # A frontend that gives an address still gets the port's code.
+        self.assertIn("+      LoadConstant(ARMEmitter::Size::i64Bit, TMP1, FEXCore::TSCTimer.OffsetAddr);\n", patch)
+
+    def test_the_frontend_gives_no_address(self) -> None:
+        frontend = (PATCHES / "frontend.cpp").read_text()
+        self.assertIn("t.OffsetAddr = 0;", frontend)
+        self.assertNotIn("OffsetAddr = (uint64_t)", frontend)
+
+
 if __name__ == "__main__":
     unittest.main()

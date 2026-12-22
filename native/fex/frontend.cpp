@@ -196,13 +196,14 @@ FEXCore::HostFeatures host_features() {
 // translated code multiplies in 64 bits, so the ratio comes in lowest terms
 // (cs2metal_fex::tsc_ratio): with 1,000,000,000 over the counter's 24 MHz the
 // product passed 64 bits every 768.6 seconds of the Mac's uptime, and the
-// guest's time-stamp counter went back by as much.
+// guest's time-stamp counter went back by as much. No offset is added: the
+// address of one would be an address of this host in every block that reads
+// the counter (native/fex/tsc-without-host-address.patch).
 void tsc_timer(uint32_t numer, uint32_t denom) {
-    static const uint64_t zero = 0;
     auto &t = FEXCore::TSCTimer;
     t.Mrs = 0xd53be040u;
     t.Isb = true;
-    t.OffsetAddr = (uint64_t)(uintptr_t)&zero;
+    t.OffsetAddr = 0;
     t.Numer = numer ? numer : 1;
     t.Denom = denom ? denom : 1;
 }

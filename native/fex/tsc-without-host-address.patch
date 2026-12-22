@@ -1,0 +1,60 @@
+Reads the guest's time-stamp counter with no address of the host in the block.
+
+The macOS port translates rdtsc to a read of the host's timer plus an offset
+that it loads from an address the frontend gives, twice, until it holds still:
+its own frontend moves the offset when a process is forked. The address is a
+constant in the block.
+
+cs2metal's frontend has no offset to add, and gave the address of a zero in
+its own image. macOS loads the image somewhere else at every start, so a block
+that FEXCore's disk cache kept from one run read, in the next, eight bytes of
+whatever lay at the old address: a guest whose clock jumped by 1.29e12 ms a
+tick in a boot of the dedicated server on 22 December 2026, and the fault "at
+an address inside the host's own image" of 28 November
+(docs/NATIVE_FIRST_MEASUREMENT_2026-11-28.md).
+
+With no address given, the block now reads the timer alone and scales it:
+nothing in it belongs to one run of the host, and it is five instructions and
+a constant shorter. A frontend that gives an address gets the port's code.
+
+--- a/FEXCore/Source/Interface/Core/JIT/ALUOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/ALUOps.cpp
+@@ -94,18 +94,27 @@
+   if (FEXCore::TSCTimer.Mrs) {
+     // No compare: translated code keeps the guest's flags in NZCV.
+     const auto Dst = GetReg(Node);
+-    LoadConstant(ARMEmitter::Size::i64Bit, TMP1, FEXCore::TSCTimer.OffsetAddr);
+-    ARMEmitter::BackwardLabel Again;
+-    (void)Bind(&Again);
+-    ldr(TMP2, TMP1, 0);
+-    if (FEXCore::TSCTimer.Isb || Op->SelfSynchronizingLoads) {
+-      isb();
++    if (FEXCore::TSCTimer.OffsetAddr == 0) {
++      // A frontend with no offset: the timer alone, and no address of the host in the block, which
++      // the disk cache hands to a later run of a host that macOS has loaded somewhere else.
++      if (FEXCore::TSCTimer.Isb || Op->SelfSynchronizingLoads) {
++        isb();
++      }
++      dc32(FEXCore::TSCTimer.Mrs | Dst.Idx());
++    } else {
++      LoadConstant(ARMEmitter::Size::i64Bit, TMP1, FEXCore::TSCTimer.OffsetAddr);
++      ARMEmitter::BackwardLabel Again;
++      (void)Bind(&Again);
++      ldr(TMP2, TMP1, 0);
++      if (FEXCore::TSCTimer.Isb || Op->SelfSynchronizingLoads) {
++        isb();
++      }
++      dc32(FEXCore::TSCTimer.Mrs | Dst.Idx());
++      ldr(TMP3, TMP1, 0);
++      sub(ARMEmitter::Size::i64Bit, TMP3, TMP3, TMP2);
++      (void)cbnz(ARMEmitter::Size::i64Bit, TMP3, &Again);
++      add(ARMEmitter::Size::i64Bit, Dst, Dst, TMP2);
+     }
+-    dc32(FEXCore::TSCTimer.Mrs | Dst.Idx());
+-    ldr(TMP3, TMP1, 0);
+-    sub(ARMEmitter::Size::i64Bit, TMP3, TMP3, TMP2);
+-    (void)cbnz(ARMEmitter::Size::i64Bit, TMP3, &Again);
+-    add(ARMEmitter::Size::i64Bit, Dst, Dst, TMP2);
+     if (FEXCore::TSCTimer.Numer != FEXCore::TSCTimer.Denom) {
+       LoadConstant(ARMEmitter::Size::i64Bit, TMP2, FEXCore::TSCTimer.Numer);
+       mul(ARMEmitter::Size::i64Bit, Dst, Dst, TMP2);
