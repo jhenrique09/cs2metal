@@ -9,7 +9,11 @@
 //! names.
 //!
 //! Each period is one line: the busiest threads with their share of one
-//! processor, the rest summed, and the processors busy in all.
+//! processor and the priority macOS schedules them from, the rest summed, and
+//! the processors busy in all. The priority is there because the order of the
+//! threads' priorities is the host's doing: the thread every frame waits on once
+//! ran below the threads it wakes
+//! (`docs/THREAD_PRIORITY_MEASUREMENT_2026-12-22.md`).
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -26,6 +30,8 @@ const THREAD_BASIC_INFO: u32 = 3;
 const THREAD_IDENTIFIER_INFO: u32 = 4;
 const THREAD_EXTENDED_INFO: u32 = 5;
 const INFO_WORDS: usize = 32;
+/// Where `thread_extended_info` holds the base priority (`pth_priority`).
+const PRIORITY_AT: usize = 10;
 /// Where `thread_extended_info` holds the name, and its length in words.
 const NAME_AT: usize = 12;
 const NAME_WORDS: usize = 16;
@@ -38,12 +44,14 @@ unsafe extern "C" {
     fn vm_deallocate(task: u32, address: usize, size: usize) -> i32;
 }
 
-/// One thread of this process: the kernel's number for it, its name, and the
-/// processor time it has used since it started.
+/// One thread of this process: the kernel's number for it, its name, the
+/// priority it is scheduled from before any decay, and the processor time it
+/// has used since it started.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Thread {
     id: u64,
     name: String,
+    priority: i32,
     used: Duration,
 }
 
@@ -80,7 +88,8 @@ pub(crate) fn snapshot() -> Vec<Thread> {
                     + u64::try_from(basic[at + 1]).unwrap_or(0)
             };
             let id = u64::from(identity[0] as u32) | (u64::from(identity[1] as u32) << 32);
-            let name = info(port, THREAD_EXTENDED_INFO).map_or_else(String::new, |extended| {
+            let extended = info(port, THREAD_EXTENDED_INFO);
+            let name = extended.map_or_else(String::new, |extended| {
                 let bytes: Vec<u8> = extended[NAME_AT..NAME_AT + NAME_WORDS]
                     .iter()
                     .flat_map(|word| word.to_le_bytes())
@@ -91,6 +100,7 @@ pub(crate) fn snapshot() -> Vec<Thread> {
             threads.push(Thread {
                 id,
                 name,
+                priority: extended.map_or(0, |extended| extended[PRIORITY_AT]),
                 used: Duration::from_micros(micros(0) + micros(2)),
             });
         }
@@ -124,9 +134,19 @@ fn line(before: &HashMap<u64, Duration>, now: &[Thread], elapsed: Duration) -> S
         .filter(|(share, _)| *share >= LEAST_SHARE)
         .map(|(share, thread)| {
             if thread.name.is_empty() {
-                format!("thread {} {:.0}%", thread.id, share * 100.0)
+                format!(
+                    "thread {} {:.0}% at {}",
+                    thread.id,
+                    share * 100.0,
+                    thread.priority
+                )
             } else {
-                format!("{} {:.0}%", thread.name, share * 100.0)
+                format!(
+                    "{} {:.0}% at {}",
+                    thread.name,
+                    share * 100.0,
+                    thread.priority
+                )
             }
         })
         .collect();
@@ -136,8 +156,8 @@ fn line(before: &HashMap<u64, Duration>, now: &[Thread], elapsed: Duration) -> S
         .map(|(share, _)| share)
         .sum();
     format!(
-        "cs2metal: threads over {seconds:.1} s, of one processor: {}; {} others {:.0}%; \
-         {all:.2} processors in all",
+        "cs2metal: threads over {seconds:.1} s, of one processor and at their priority: {}; \
+         {} others {:.0}%; {all:.2} processors in all",
         named.join(", "),
         shares.len() - named.len(),
         rest * 100.0
@@ -179,6 +199,7 @@ mod tests {
         Thread {
             id,
             name: name.to_owned(),
+            priority: 47,
             used: Duration::from_millis(millis),
         }
     }
@@ -190,7 +211,10 @@ mod tests {
             (2, Duration::from_millis(500)),
         ]);
         let now = [
-            thread(1, "main", 8_200),
+            Thread {
+                priority: 37,
+                ..thread(1, "main", 8_200)
+            },
             thread(2, "", 9_700),
             thread(3, "idle", 20),
             // Started in the period: all its time counts.
@@ -198,8 +222,9 @@ mod tests {
         ];
         assert_eq!(
             line(&before, &now, Duration::from_secs(10)),
-            "cs2metal: threads over 10.0 s, of one processor: thread 2 92%, main 72%, \
-             new 25%; 1 others 0%; 1.89 processors in all"
+            "cs2metal: threads over 10.0 s, of one processor and at their priority: \
+             thread 2 92% at 47, main 72% at 37, new 25% at 47; 1 others 0%; \
+             1.89 processors in all"
         );
     }
 
@@ -239,6 +264,9 @@ mod tests {
         stop.send(()).expect("stop");
         worker.join().expect("worker");
         assert_eq!(first.id, second.id);
+        // A thread nobody gave a class or a priority runs at the default, 31,
+        // unless what started the tests lowered it.
+        assert!((1..=63).contains(&first.priority), "{}", first.priority);
         let spent = second.used.saturating_sub(first.used);
         assert!(
             spent >= Duration::from_millis(20) && spent <= Duration::from_millis(200),
