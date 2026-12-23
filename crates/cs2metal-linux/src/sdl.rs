@@ -1265,6 +1265,51 @@ pub(crate) fn next_callback(out: u64) -> i64 {
     0
 }
 
+// --- Threads -----------------------------------------------------------------------
+
+/// `SDL_ThreadPriority`'s "normal" and "high"; "low" is below them and "time
+/// critical" above.
+const THREAD_PRIORITY_NORMAL: i32 = 1;
+const THREAD_PRIORITY_HIGH: i32 = 2;
+
+/// Whether a thread that asks SDL for `priority` stays in the class the host
+/// gives every guest thread.
+///
+/// Host SDL makes "normal" the pthread priority 37 and "high" 45, where a
+/// thread of the user-interactive class runs at 47: either puts the thread
+/// that asked below the threads that asked for nothing. On Linux "normal" is
+/// the priority every thread starts with, and "high" needs a privilege a game
+/// seldom has. "Low" and "time critical" mean on macOS what they say, 15 and a
+/// fixed 47, and are left to SDL.
+fn keeps_class(priority: i32) -> bool {
+    matches!(priority, THREAD_PRIORITY_NORMAL | THREAD_PRIORITY_HIGH)
+}
+
+/// `SDL_SetCurrentThreadPriority(priority)`: "normal" and "high" keep the
+/// thread in the user-interactive class ([`keeps_class`]), and host SDL is not
+/// asked.
+///
+/// The game asks "normal" for its main thread and "high" for its render
+/// thread. Through host SDL its main thread, which every frame waits on, ran
+/// at 37 under pool threads at 47: one wake in five of a pool thread put that
+/// thread on the main thread's processor and the main thread off it, to
+/// another, 27 times a frame (`docs/THREAD_PRIORITY_MEASUREMENT_2026-12-22.md`).
+/// A thread macOS will not take back into the class, and every thread with
+/// `CS2METAL_NO_QOS`, goes to host SDL as before.
+extern "C" fn set_current_thread_priority(priority: i32) -> bool {
+    if keeps_class(priority) && crate::threads::raise_this_thread() {
+        return true;
+    }
+    let f = real("SDL_SetCurrentThreadPriority");
+    if f == 0 {
+        return false;
+    }
+    // SAFETY: host SDL's SDL_SetCurrentThreadPriority, which takes the priority
+    // and returns whether it was set.
+    let f: extern "C" fn(i32) -> bool = unsafe { std::mem::transmute(f) };
+    f(priority)
+}
+
 // --- Windows -----------------------------------------------------------------------
 
 /// `SDL_MinimizeWindow(window)`: not done. The game minimizes its window when it
@@ -2305,6 +2350,7 @@ fn wrapper(name: &[u8]) -> Option<u64> {
         b"SDL_ResumeAudioDevice" if tracing() => counted_resume as *const (),
         b"SDL_GetAudioStreamData" if tracing() => counted_get as *const (),
         b"SDL_PeepEvents" => peep_events as *const (),
+        b"SDL_SetCurrentThreadPriority" => set_current_thread_priority as *const (),
         b"SDL_MinimizeWindow" => minimize_window as *const (),
         b"SDL_SetWindowIcon" => set_window_icon as *const (),
         b"SDL_ShowMessageBox" => show_message_box as *const (),
@@ -2395,6 +2441,79 @@ pub(crate) fn bind(table: u64, names: u64, count: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    unsafe extern "C" {
+        fn qos_class_self() -> u32;
+    }
+
+    /// `QOS_CLASS_USER_INTERACTIVE` and `QOS_CLASS_UNSPECIFIED`.
+    const USER_INTERACTIVE: u32 = 0x21;
+    const UNSPECIFIED: u32 = 0;
+
+    /// The game asks SDL for the normal priority on its main thread and the high
+    /// one on its render thread: both stay in the class of the guest's other
+    /// threads, and host SDL, which would put them below those, is not asked.
+    #[test]
+    fn normal_and_high_priority_keep_the_threads_class() {
+        assert!(!keeps_class(0));
+        assert!(keeps_class(THREAD_PRIORITY_NORMAL));
+        assert!(keeps_class(THREAD_PRIORITY_HIGH));
+        assert!(!keeps_class(3));
+        assert!(!keeps_class(-1));
+        if std::env::var_os("CS2METAL_NO_QOS").is_some() {
+            eprintln!("skipped: CS2METAL_NO_QOS is set");
+            return;
+        }
+        let (normal, high, class) = std::thread::spawn(|| {
+            let normal = set_current_thread_priority(THREAD_PRIORITY_NORMAL);
+            let high = set_current_thread_priority(THREAD_PRIORITY_HIGH);
+            // SAFETY: qos_class_self has no preconditions.
+            (normal, high, unsafe { qos_class_self() })
+        })
+        .join()
+        .expect("thread");
+        assert!(normal && high);
+        assert_eq!(class, USER_INTERACTIVE);
+    }
+
+    /// What the wrapper keeps from the game's threads: a priority set the way
+    /// host SDL sets it takes a thread out of the classes, and macOS does not
+    /// take it back. Such a thread's request goes to host SDL, and so does a
+    /// request for the low priority; no host SDL is loaded in a test, so the
+    /// wrapper answers that the priority was not set.
+    #[test]
+    fn a_thread_out_of_the_classes_is_left_to_sdl() {
+        if std::env::var_os("CS2METAL_NO_QOS").is_some() {
+            eprintln!("skipped: CS2METAL_NO_QOS is set");
+            return;
+        }
+        let (low, class, back, normal) = std::thread::spawn(|| {
+            let low = set_current_thread_priority(0);
+            // SAFETY: the calling thread's own scheduling parameters, read and
+            // written back with another priority.
+            unsafe {
+                let mut policy = 0;
+                let mut param: libc::sched_param = std::mem::zeroed();
+                libc::pthread_getschedparam(libc::pthread_self(), &mut policy, &mut param);
+                param.sched_priority = 37;
+                libc::pthread_setschedparam(libc::pthread_self(), policy, &param);
+            }
+            // SAFETY: qos_class_self has no preconditions.
+            let class = unsafe { qos_class_self() };
+            (
+                low,
+                class,
+                crate::threads::raise_this_thread(),
+                set_current_thread_priority(THREAD_PRIORITY_NORMAL),
+            )
+        })
+        .join()
+        .expect("thread");
+        assert!(!low);
+        assert_eq!(class, UNSPECIFIED);
+        assert!(!back);
+        assert!(!normal);
+    }
 
     /// An `SDL_MessageBoxData` as the guest lays it out.
     #[repr(C)]

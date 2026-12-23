@@ -159,7 +159,9 @@ whatever needs more, and every call while `CS2METAL_TRACE` or
 - Threads: `clone` with glibc's flags becomes a host thread whose GS starts at the new
   thread's control block. Every guest thread, the main one too, asks macOS for
   the user-interactive class, which keeps it on the performance cores ahead of
-  background work (`CS2METAL_NO_QOS=1` leaves them as macOS makes them); `futex` becomes the kernel's wait and wake on an address (`__ulock_wait2`
+  background work (`CS2METAL_NO_QOS=1` leaves them as macOS makes them), and a
+  thread that asks SDL for the normal or the high priority stays in it
+  ([SDL bridge](SDL_BRIDGE.md)); `futex` becomes the kernel's wait and wake on an address (`__ulock_wait2`
   and `__ulock_wake`, what `os_sync_wait_on_address` is made of), asked not to
   set `errno`, so that it is neutral;
   `set_robust_list` and `rseq` are recorded or declined as glibc tolerates.

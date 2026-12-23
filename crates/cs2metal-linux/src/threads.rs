@@ -138,12 +138,13 @@ fn interactive() -> bool {
 }
 
 /// Asks for the user-interactive class for the calling thread: the guest's main
-/// thread, which no `clone` made.
-pub(crate) fn raise_this_thread() {
-    if interactive() {
+/// thread, which no `clone` made. `true` if the thread is in the class now. It
+/// is not with `CS2METAL_NO_QOS`, and macOS refuses a thread whose priority was
+/// set through `pthread_setschedparam`, which leaves the classes for good.
+pub(crate) fn raise_this_thread() -> bool {
+    interactive()
         // SAFETY: changes the calling thread's own class; a refusal changes nothing.
-        unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) };
-    }
+        && unsafe { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) } == 0
 }
 
 /// Asks for the user-interactive class for a thread to be made with `attr`.
