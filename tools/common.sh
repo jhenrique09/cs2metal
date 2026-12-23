@@ -122,6 +122,25 @@ driver_manifest_for() {
 JSON
 }
 
+# What the build script at "$1", tools/moltenvk-build.sh, records beside the
+# driver it builds: the commit it pins and the level of its patches.
+pinned_driver() {
+    local commit level
+    commit="$(sed -n 's/^MOLTENVK_REV=//p' "$1")"
+    level="$(sed -n 's/^PATCH_LEVEL=//p' "$1")"
+    [ -n "$commit" ] && [ -n "$level" ] || return 1
+    printf '%s+%s\n' "$commit" "$level"
+}
+
+# Whether the driver built in moltenvk_dir is the one the build script at "$1"
+# pins. One built before tools/moltenvk/ last changed is not, and the build
+# script would make it again.
+driver_is_pinned() {
+    local pinned
+    pinned="$(pinned_driver "$1")" || return 1
+    [ "$(cat "$moltenvk_dir/lib/MOLTENVK_REV" 2> /dev/null)" = "$pinned" ]
+}
+
 # Installs the driver tools/moltenvk-build.sh built, with its manifest and the
 # commit it was built from. The library is written beside its place and
 # renamed, so a running game keeps the one it loaded. Fails, having installed

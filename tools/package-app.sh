@@ -84,6 +84,9 @@ sdk="$(vulkan_sdk)"
 # its textures.
 moltenvk="$moltenvk_dir/lib"
 [ -f "$moltenvk/libMoltenVK.dylib" ] || fail "MoltenVK is not built: run tools/moltenvk-build.sh, then this again"
+# A driver built before tools/moltenvk/ last changed would be packed as it is.
+driver_is_pinned "$root/tools/moltenvk-build.sh" ||
+    fail "MoltenVK in $moltenvk is not the build tools/moltenvk-build.sh pins: run it, then this again"
 fossilize="${CS2METAL_FOSSILIZE_DIR:-$fossilize_dir/lib}"
 [ -f "$fossilize/libVkLayer_fossilize.dylib" ] && [ -x "$fossilize/fossilize-replay" ] ||
     fail "Fossilize is not built: run tools/fossilize-build.sh, then this again"

@@ -337,6 +337,34 @@ class DriverTests(unittest.TestCase):
             self.assertEqual(icd["library_path"], "./libMoltenVK.dylib")
             self.assertIs(icd["is_portability_driver"], True)
 
+    def test_a_driver_built_at_another_patch_level_is_not_the_pinned_one(self) -> None:
+        # The app was once a step from being packed with the driver of the
+        # patch level before: the build was there, and nothing compared it.
+        with tempfile.TemporaryDirectory() as root:
+            done = self.run_helpers(Path(root), f'pinned_driver "{BUILD}"')
+            self.assertEqual((done.returncode, done.stdout.strip()), (0, pinned_stamp()), done.stderr)
+            done = self.run_helpers(Path(root), f'driver_is_pinned "{BUILD}"')
+            self.assertNotEqual(done.returncode, 0, "no driver is built")
+            lib = built(Path(root), f"{pinned_commit()}+0") / "lib"
+            done = self.run_helpers(Path(root), f'driver_is_pinned "{BUILD}"')
+            self.assertNotEqual(done.returncode, 0, "built at another patch level")
+            (lib / "MOLTENVK_REV").write_text(pinned_stamp() + "\n")
+            done = self.run_helpers(Path(root), f'driver_is_pinned "{BUILD}"')
+            self.assertEqual(done.returncode, 0, done.stderr)
+            # A build script that pins nothing vouches for no driver.
+            empty = Path(root) / "empty.sh"
+            empty.write_text("#!/bin/sh\n")
+            done = self.run_helpers(Path(root), f'driver_is_pinned "{empty}"')
+            self.assertNotEqual(done.returncode, 0)
+
+    def test_the_app_is_not_packed_with_a_driver_that_is_not_the_pinned_one(self) -> None:
+        script = (TOOLS / "package-app.sh").read_text()
+        exists = script.index('[ -f "$moltenvk/libMoltenVK.dylib" ] || fail')
+        pinned = script.index('driver_is_pinned "$root/tools/moltenvk-build.sh" ||\n    fail ')
+        self.assertLess(exists, pinned)
+        # Before anything is built or staged.
+        self.assertLess(pinned, script.index("cargo build"))
+
     def test_nothing_is_installed_where_the_driver_is_not_built(self) -> None:
         with tempfile.TemporaryDirectory() as root:
             done = self.run_helpers(Path(root), "install_driver")
