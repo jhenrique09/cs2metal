@@ -8,6 +8,7 @@
 //   DEPTH=1        every pass also loads and stores the same depth texture
 //   CHAIN=1        every pass samples the texture the pass before rendered to
 //   COMMIT=n       commit a command buffer every n passes (default: one for all)
+//   HOLD=1         with COMMIT: commit them when all are encoded, the last first
 //   SAMPLED=0      take no timestamps; only the GPU time of the whole run
 //   GAP=us         the idle time that counts as a gap (default 300)
 #import <Foundation/Foundation.h>
@@ -38,6 +39,7 @@ int main(int argc, char** argv) {
         int targets = setting("TARGETS", passes);
         int depth = setting("DEPTH", 0), chain = setting("CHAIN", 0);
         int commitEvery = setting("COMMIT", 0), sampled = setting("SAMPLED", 1);
+        int hold = setting("HOLD", 0);
         int gapMicros = setting("GAP", 300);
         if (targets < 1 || targets > passes) { targets = passes; }
 
@@ -98,9 +100,12 @@ int main(int argc, char** argv) {
         for (int run = 0; run < runs + warmUp; run++) {
             @autoreleasepool {
                 id<MTLCommandBuffer> buffer = nil, first = nil;
+                NSMutableArray<id<MTLCommandBuffer>>* held = [NSMutableArray array];
                 for (int i = 0; i < passes; i++) {
                     if (!buffer) {
                         buffer = [queue commandBuffer];
+                        // Enqueued, the buffers run in this order whatever order they are committed in.
+                        if (hold) { [buffer enqueue]; }
                         if (!first) { first = buffer; }
                     }
                     MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -127,11 +132,13 @@ int main(int argc, char** argv) {
                     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
                     [encoder endEncoding];
                     if (commitEvery > 0 && (i + 1) % commitEvery == 0 && i + 1 < passes) {
-                        [buffer commit];
+                        if (hold) { [held addObject:buffer]; } else { [buffer commit]; }
                         buffer = nil;
                     }
                 }
                 [buffer commit];
+                // None starts while one enqueued ahead of it is uncommitted: the GPU has all of them at once.
+                for (NSInteger h = (NSInteger)held.count - 1; h >= 0; h--) { [held[h] commit]; }
                 [buffer waitUntilCompleted];
                 if (run < warmUp) { continue; }
                 spanSum += (buffer.GPUEndTime - first.GPUStartTime) * 1e6;

@@ -61,5 +61,6 @@ to be exhaustive. It adds a patch to the pinned MoltenVK
   time on a queue, and a thread that asks for one more waits for one to end.
 - A command buffer of the game that holds eighty render passes of its own
   would still stall: it is not split
-  ([future work](FUTURE_WORK.md)).
+  ([future work](FUTURE_WORK.md)). Since 23 December 2026 it is
+  ([decision](SHORT_COMMAND_BUFFERS_DECISION.md)).
 - The pipeline cache is not affected: no shader or pipeline changes.

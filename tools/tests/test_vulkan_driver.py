@@ -116,6 +116,7 @@ class BuildTests(unittest.TestCase):
                 "shader-conversion-cache.patch",
                 "shader-write-on-first-storage-use.patch",
                 "submit-in-parts.patch",
+                "submit-short-parts.patch",
                 "zero-new-render-targets.patch",
             ],
         )
@@ -202,6 +203,54 @@ class BuildTests(unittest.TestCase):
         self.assertGreater(
             names.index("submit-in-parts.patch"), names.index("pass-indirect-counts-ahead.patch")
         )
+
+    def test_a_long_command_buffer_reaches_metal_as_short_ones_together(self) -> None:
+        # Apple's driver idles the GPU after eighty render passes in a row in
+        # one Metal command buffer, and the game draws its interface in a
+        # command buffer of a hundred to two hundred
+        # (docs/SHORT_COMMAND_BUFFERS_MEASUREMENT_2026-12-23.md).
+        patch = (PATCHES / "submit-short-parts.patch").read_text()
+        self.assertIn("+++ b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm", patch)
+        self.assertIn("+++ b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm", patch)
+        # Before a rendering that begins a Metal pass of its own, never inside a suspended one.
+        self.assertIn("+\t\tif ( !isResumingSuspended ) { beginNextMTLCommandBufferIfDue(); }", patch)
+        # The part that ends is held, not committed.
+        self.assertIn("+\t_cmdBuffSubmit->commitActiveMTLCommandBuffer(false, true);", patch)
+        self.assertIn(
+            "+\tif (hold && mtlCmdBuff) {\n+\t\t_heldMTLCommandBuffers.push_back(mtlCmdBuff);\n+\t\treturn rslt;",
+            patch,
+        )
+        # The held parts are committed after the part that follows them, the last first:
+        # committed first to last, a part was on the GPU before the next arrived, and
+        # frames came out damaged.
+        commit_active = patch.index(" \t[mtlCmdBuff commit];")
+        commit_held = patch.index(
+            "+\tfor (size_t i = heldMTLCmdBuffs.size(); i > 0; i--) {\n+\t\t[heldMTLCmdBuffs[i - 1] commit];"
+        )
+        self.assertLess(commit_active, commit_held)
+        self.assertEqual(patch.count(" commit];"), 2)
+        # A command buffer that left parts held is committed with them when it is encoded.
+        self.assertIn(
+            "+\t\t\t(_encodingContext.mtlRenderPassCount >= commitAfter || !_heldMTLCommandBuffers.empty())) {",
+            patch,
+        )
+        # No more are held than a quarter of what the queue allows at a time.
+        self.assertIn(
+            "_heldMTLCommandBuffers.size() >= getMVKConfig().maxActiveMetalCommandBuffersPerQueue / 4) { return; }",
+            patch,
+        )
+        # Not where a query's results or a timestamp would reach across parts.
+        self.assertIn("+\tif (_cmdBuffer->_hasStageCounterTimestampCommand) { return; }", patch)
+        self.assertIn("+\tif ( !_occlusionQueryState.isIdle() ) { return; }", patch)
+        # The temporary buffers of the command buffer go back when its last part is done.
+        self.assertIn("+\t\t_tempMTLBufferAllocations.push_back(mtlBuffAlloc);", patch)
+        self.assertIn("+\treturnTempMTLBufferAllocations();", patch)
+        # Thirty-two passes unless the environment says otherwise; zero never splits.
+        self.assertIn("+\t\tif ( !(cfg && cfg[0]) ) { return 32u; }", patch)
+        self.assertIn("MVK_CONFIG_SPLIT_AFTER_RENDER_PASSES", patch)
+        # It changes what the patch that commits between command buffers added.
+        names = sorted(p.name for p in PATCHES.glob("*.patch"))
+        self.assertGreater(names.index("submit-short-parts.patch"), names.index("submit-in-parts.patch"))
 
     def test_a_conversion_of_a_shader_is_kept_in_a_file(self) -> None:
         # The host creates the game's pipelines without a VkPipelineCache, so

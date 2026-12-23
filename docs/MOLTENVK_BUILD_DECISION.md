@@ -84,6 +84,11 @@ newer MoltenVK than the SDK's" of [future work](FUTURE_WORK.md).
    Shading Language in a file and reads it in later runs, where the driver
    converted every shader again in every run, about 5 ms each while a thread
    of the game waited ([decision](SHADER_CONVERSION_CACHE_DECISION.md)).
+   The eighth, of 23 December 2026, encodes a command buffer of the game
+   that becomes a long run of render passes into Metal command buffers of 32
+   and commits them together, the last first: the game draws its interface in
+   one command buffer of a hundred to two hundred passes, which the sixth
+   patch left whole ([decision](SHORT_COMMAND_BUFFERS_DECISION.md)).
 
 ## Consequences
 

@@ -20,3 +20,6 @@ done
 for n in 8 20 40 60 70 78; do
     series "one target, committed every $n passes" TARGETS=1 COMMIT=$n "$bin" 200
 done
+for n in 20 32 40; do
+    series "one target, every $n passes, held and committed together" TARGETS=1 COMMIT=$n HOLD=1 "$bin" 200
+done

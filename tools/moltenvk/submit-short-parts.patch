@@ -1,0 +1,311 @@
+Encodes a command buffer of the game that becomes a long run of Metal render
+passes into several short Metal command buffers, where submit-in-parts.patch
+begins another only between command buffers.
+
+Counter-Strike 2 draws its interface in one command buffer that becomes a
+long run of small Metal render passes, each to a target the next one reads:
+about 200 of the 290 passes of a frame while spectating, and 100 of the 200
+of a frame in the freeze time. Apple's driver idles the GPU for 0.6 to 0.8 ms
+after every eighty such passes in a row in one MTLCommandBuffer
+(docs/COMMAND_BUFFER_PARTS_MEASUREMENT_2026-12-22.md), and the frame is then
+bound by the count of its passes. The same passes in MTLCommandBuffers of 32
+do not stall, and a spectated frame of 290 passes is done in 11.8 ms where it
+took 13.6 (docs/SHORT_COMMAND_BUFFERS_MEASUREMENT_2026-12-23.md).
+
+Where a rendering begins that is not merged into the one before it and does
+not resume a suspended one, the encoder ends the submission's active
+MTLCommandBuffer if that holds 32 Metal render passes or more, and goes on in
+the next one. The part that ends is held, not committed: the submission
+commits it with the parts after it, once the command buffer is encoded, the
+last part first and the first part last. Metal runs the MTLCommandBuffers of
+a queue in the order they were enqueued and starts none while one enqueued
+ahead of it is uncommitted, so the GPU starts on the first part only when
+all of them have reached Metal.
+
+The order matters. A part committed while the rest of its command buffer was
+still being encoded could be on the GPU before the next part reached Metal,
+and frames drawn that way came out damaged: in 143 of 2,739 frames where the
+next part arrived 6 ms late, and in none of 2,738 where the parts were
+committed last to first with the same 6 ms between two commits (the same
+measurement). The cause inside Apple's driver is not known.
+
+Nothing reaches from one part into the next but what the queue orders:
+
+- The barrier fences of the encoding context go on across the parts, as they
+  do across the command buffers of a submission.
+- The visibility buffer is returned with the part that used it, so a part
+  does not end while an occlusion query is open or its results wait to be
+  accumulated.
+- A command buffer with a timestamp query is not split.
+- The temporary buffers the encoder takes are given back when its last part
+  is done, where each was given back when the one MTLCommandBuffer was.
+- A held part counts towards the MTLCommandBuffers a queue allows at a time
+  and completes only after the last is committed, so a submission holds a
+  quarter of that number at most; what a command buffer encodes beyond it is
+  one part.
+- A command buffer that is prefilled, or encoded outside a submission, is
+  encoded as before.
+
+MVK_CONFIG_SPLIT_AFTER_RENDER_PASSES in the environment sets the number of
+render passes, and 0 never splits a command buffer.
+
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h
+index 6753618..6077851 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.h
+@@ -254,8 +254,13 @@ public:
+ 	/** Returns the Vulkan API opaque object controlling this object. */
+ 	MVKVulkanAPIObject* getVulkanAPIObject() override { return _cmdBuffer->getVulkanAPIObject(); };
+ 
+-	/** Encode commands from the command buffer onto the Metal command buffer. */
+-	void encode(id<MTLCommandBuffer> mtlCmdBuff, MVKCommandEncodingContext* pEncodingContext);
++	/**
++	 * Encode commands from the command buffer onto the Metal command buffer. If the submission
++	 * the command buffer is encoded for is given, the encoder may end the Metal command
++	 * buffer between two renderings and go on in the submission's next one.
++	 */
++	void encode(id<MTLCommandBuffer> mtlCmdBuff, MVKCommandEncodingContext* pEncodingContext,
++				MVKQueueCommandBufferSubmission* cmdBuffSubmit = nullptr);
+     
+     void beginEncoding(id<MTLCommandBuffer> mtlCmdBuff, MVKCommandEncodingContext* pEncodingContext);
+     void encodeCommands(MVKCommand* command);
+@@ -548,6 +553,8 @@ protected:
+ 	MVKCommand* getNextMergeableRendering(MVKCommand* endRendCmd, const VkRenderingInfo* pRenderingInfo);
+ 	VkExtent2D getMergedRenderingReach(MVKCommand* beginRendCmd, const VkRenderingInfo* pRenderingInfo);
+ 	void encodeAheadOfRenderings(MVKCommand* beginRendCmd, const VkRenderingInfo* pRenderingInfo);
++	void beginNextMTLCommandBufferIfDue();
++	void returnTempMTLBufferAllocations();
+ 	void clearRenderArea(MVKCommandUse cmdUse);
+ 	bool hasMoreMultiviewPasses();
+ 	void beginNextMultiviewPass();
+@@ -571,6 +578,8 @@ protected:
+ 	const VkRenderingInfo* _pRenderingInfo;
+ 	MVKCommand* _lastMultiviewPassCmd;
+     MVKActivatedQueries* _pActivatedQueries;
++	MVKQueueCommandBufferSubmission* _cmdBuffSubmit = nullptr;
++	MVKSmallVector<MVKMTLBufferAllocation*, 32> _tempMTLBufferAllocations;
+ 	MVKSmallVector<GPUCounterQuery, 16> _timestampStageCounterQueries;
+ 	MVKSmallVector<VkClearValue, kMVKDefaultAttachmentCount> _clearValues;
+ 	MVKSmallVector<MVKImageView*, kMVKDefaultAttachmentCount> _attachments;
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
+index 7cdcca6..3159325 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandBuffer.mm
+@@ -312,7 +312,7 @@
+ 		clearPrefilledMTLCommandBuffer();
+ 	} else {
+ 		MVKCommandEncoder encoder(this);
+-		encoder.encode(cmdBuffSubmit->getActiveMTLCommandBuffer(), pEncodingContext);
++		encoder.encode(cmdBuffSubmit->getActiveMTLCommandBuffer(), pEncodingContext, cmdBuffSubmit);
+ 	}
+ 
+ 	if ( !_supportsConcurrentExecution ) { _isExecutingNonConcurrently.clear(); }
+@@ -414,9 +414,11 @@
+ // MVKConfiguration::prefillMetalCommandBuffers is set to immediate prefilling,
+ // because that would include app time between command submissions.
+ void MVKCommandEncoder::encode(id<MTLCommandBuffer> mtlCmdBuff,
+-							   MVKCommandEncodingContext* pEncodingContext) {
++							   MVKCommandEncodingContext* pEncodingContext,
++							   MVKQueueCommandBufferSubmission* cmdBuffSubmit) {
+ 	uint64_t startTime = getPerformanceTimestamp();
+ 
++	_cmdBuffSubmit = cmdBuffSubmit;
+     beginEncoding(mtlCmdBuff, pEncodingContext);
+     encodeCommands(_cmdBuffer->_head);
+     endEncoding();
+@@ -471,6 +473,69 @@
+ void MVKCommandEncoder::endEncoding() {
+ 	endCurrentMetalEncoding();
+ 	finishQueries();
++	returnTempMTLBufferAllocations();
++}
++
++// The number of Metal render passes after which a command buffer that is still being encoded
++// goes on in another MTLCommandBuffer, before its next rendering, or zero for never.
++// MVK_CONFIG_SPLIT_AFTER_RENDER_PASSES in the environment sets it.
++static uint32_t mvkSplitAfterRenderPasses() {
++	static const uint32_t count = []{
++		const char* cfg = getenv("MVK_CONFIG_SPLIT_AFTER_RENDER_PASSES");
++		if ( !(cfg && cfg[0]) ) { return 32u; }
++		char* end = nullptr;
++		unsigned long value = strtoul(cfg, &end, 10);
++		return (end == cfg || *end || value > UINT32_MAX) ? 32u : (uint32_t)value;
++	}();
++	return count;
++}
++
++// Called where one rendering has ended and the next has not begun. A command buffer that
++// becomes a long run of Metal render passes, as one that draws an interface layer by layer
++// does, reaches Metal as several short MTLCommandBuffers: Apple's driver slows a run of
++// render passes that each depend on the one before once it is eighty long, and it counts
++// the run within one MTLCommandBuffer. The parts of a queue run in the order they were
++// enqueued, so the passes run in the order they were encoded in, as before.
++//
++// The part that ends here is held, not committed: the submission commits it together with
++// the parts after it, when the command buffer is encoded. A part committed while the rest
++// of its command buffer is still being encoded can be on the GPU before the next part
++// reaches Metal, and frames drawn that way came out damaged.
++//
++// Nothing may reach from one part into the next but what the queue orders: the visibility
++// buffer goes back with the part that used it, so no occlusion query may be open or waiting
++// to be accumulated; a timestamp query holds a fence of the part it began in; and the
++// temporary buffers of the whole command buffer are given back when its last part is done.
++void MVKCommandEncoder::beginNextMTLCommandBufferIfDue() {
++	uint32_t splitAfter = mvkSplitAfterRenderPasses();
++	if ( !_cmdBuffSubmit || !splitAfter || _pEncodingContext->mtlRenderPassCount < splitAfter ) { return; }
++	if (_cmdBuffer->_hasStageCounterTimestampCommand) { return; }
++
++	// A held part counts towards the MTLCommandBuffers the queue allows at a time, and
++	// completes only after the last is committed: a submission holds a quarter of them at
++	// most, and what the command buffer encodes beyond that is one part.
++	if (_cmdBuffSubmit->_heldMTLCommandBuffers.size() >= getMVKConfig().maxActiveMetalCommandBuffersPerQueue / 4) { return; }
++
++	endCurrentMetalEncoding();
++	if ( !_occlusionQueryState.isIdle() ) { return; }
++	endCurrentMetalEncoding();		// The accumulation of occlusion results is a pass of its own.
++
++	_cmdBuffSubmit->commitActiveMTLCommandBuffer(false, true);
++	_mtlCmdBuffer = _cmdBuffSubmit->getActiveMTLCommandBuffer();		// not retained
++	_cmdBuffer->setMetalObjectLabel(_mtlCmdBuffer, _cmdBuffer->_debugName);
++}
++
++// The temporary buffers this encoder took are used by passes of any MTLCommandBuffer it
++// encoded into. The queue runs those in order, so all of them are done when the last one is.
++void MVKCommandEncoder::returnTempMTLBufferAllocations() {
++	if (_tempMTLBufferAllocations.empty()) { return; }
++
++	auto* pAllocs = new MVKSmallVector<MVKMTLBufferAllocation*, 32>(_tempMTLBufferAllocations);
++	_tempMTLBufferAllocations.clear();
++	[_mtlCmdBuffer addCompletedHandler: ^(id<MTLCommandBuffer> mcb) {
++		for (auto* alloc : *pAllocs) { alloc->returnToPool(); }
++		delete pAllocs;
++	}];
+ }
+ 
+ void MVKCommandEncoder::encodeSecondary(MVKCommandBuffer* secondaryCmdBuffer) {
+@@ -651,6 +716,7 @@ static bool mvkConvertsIndirectCountsAhead() {
+ 		auto& mtlGfx = _state.mtlGraphics();
+ 		if (mtlGfx._numScissors) { mtlGfx._flags.add(MVKMetalRenderEncoderStateFlag::ScissorDirty); }
+ 	} else {
++		if ( !isResumingSuspended ) { beginNextMTLCommandBufferIfDue(); }
+ 		_hasRemappedRenderingAttachments = false;
+ 		_mergedRenderingReach = getMergedRenderingReach(rendCmd, pRenderingInfo);
+ 		encodeAheadOfRenderings(rendCmd, pRenderingInfo);
+@@ -1360,7 +1426,12 @@ static bool shouldStartNewEncoder(MVKCommandUse prev, MVKCommandUse next) {
+ // Return the MTLBuffer allocation to the pool once the command buffer is done with it
+ const MVKMTLBufferAllocation* MVKCommandEncoder::getTempMTLBuffer(NSUInteger length, bool isPrivate, bool isDedicated) {
+     MVKMTLBufferAllocation* mtlBuffAlloc = getCommandEncodingPool()->acquireMTLBufferAllocation(length, isPrivate, isDedicated);
+-    [_mtlCmdBuffer addCompletedHandler: ^(id<MTLCommandBuffer> mcb) { mtlBuffAlloc->returnToPool(); }];
++	if (_cmdBuffSubmit) {
++		// This command buffer may reach Metal in parts, and a later part may still use the buffer.
++		_tempMTLBufferAllocations.push_back(mtlBuffAlloc);
++	} else {
++		[_mtlCmdBuffer addCompletedHandler: ^(id<MTLCommandBuffer> mcb) { mtlBuffAlloc->returnToPool(); }];
++	}
+     return mtlBuffAlloc;
+ }
+ 
+diff --git a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h
+index 0a4d180..c543093 100644
+--- a/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h
++++ b/MoltenVK/MoltenVK/Commands/MVKCommandEncoderState.h
+@@ -544,6 +544,12 @@ public:
+ 
+ 	void prepareHelperDraw(id<MTLRenderCommandEncoder> encoder, MVKCommandEncoder* mvkEncoder);
+ 
++	/**
++	 * Whether no query is active and no result waits in the visibility buffer to be
++	 * accumulated, so that the buffer can be given back with the MTLCommandBuffer it was used in.
++	 */
++	bool isIdle() const { return !_currentPool && !_shouldAccumulate && _mtlRenderPassQueries.empty() && _numCopyFences == 0; }
++
+ private:
+ 	/** Advances to the next index in the Metal visibility buffer. */
+ 	void nextMetalQuery(MVKCommandEncoder* cmdEncoder);
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.h b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.h
+index b18549c..28f1e1c 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.h
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.h
+@@ -261,10 +261,11 @@ public:
+ 
+ protected:
+ 	friend MVKCommandBuffer;
++	friend class MVKCommandEncoder;
+ 
+ 	id<MTLCommandBuffer> getActiveMTLCommandBuffer();
+ 	void setActiveMTLCommandBuffer(id<MTLCommandBuffer> mtlCmdBuff);
+-	VkResult commitActiveMTLCommandBuffer(bool signalCompletion = false);
++	VkResult commitActiveMTLCommandBuffer(bool signalCompletion = false, bool hold = false);
+ 	void finish() override;
+ 	virtual void submitCommandBuffers() {}
+ 
+@@ -272,6 +273,7 @@ protected:
+ 	MVKSmallVector<MVKSemaphoreSubmitInfo> _signalSemaphores;
+ 	MVKFence* _fence = nullptr;
+ 	id<MTLCommandBuffer> _activeMTLCommandBuffer = nil;
++	MVKSmallVector<id<MTLCommandBuffer>, 8> _heldMTLCommandBuffers;		// retained
+ 	MVKCommandUse _commandUse = kMVKCommandUseNone;
+ 	bool _emulatedWaitDone = false;		//Used to track if we've already waited for emulated semaphores.
+ };
+diff --git a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
+index 9b43545..e063280 100644
+--- a/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
++++ b/MoltenVK/MoltenVK/GPUObjects/MVKQueue.mm
+@@ -510,7 +510,9 @@
+ // when the MTLCommandBuffer is done. The first time this is called, it will wait on
+ // any semaphores. We have delayed signalling the semaphores as long as possible to
+ // allow as much filling of the MTLCommandBuffer as possible before forcing a wait.
+-VkResult MVKQueueCommandBufferSubmission::commitActiveMTLCommandBuffer(bool signalCompletion) {
++// A MTLCommandBuffer that is to be held is ended the same way but not committed: it is
++// committed with the next one that is not held.
++VkResult MVKQueueCommandBufferSubmission::commitActiveMTLCommandBuffer(bool signalCompletion, bool hold) {
+ 
+ 	// If using inline semaphore waiting, do so now.
+ 	// When prefilled command buffers are used, multiple commits will happen because native semaphore
+@@ -554,8 +556,29 @@
+ 
+ 	// Retrieve the result before committing MTLCommandBuffer, because finish() will destroy this instance.
+ 	VkResult rslt = mtlCmdBuff ? getConfigurationResult() : VK_ERROR_OUT_OF_POOL_MEMORY;
++
++	// A part of a command buffer that is still being encoded is held, retained, until the
++	// part after it is committed.
++	if (hold && mtlCmdBuff) {
++		_heldMTLCommandBuffers.push_back(mtlCmdBuff);
++		return rslt;
++	}
++
++	// The parts held ahead of this one are committed after it, the last of them first. Metal
++	// runs the MTLCommandBuffers of a queue in the order they were enqueued, and starts none
++	// while one enqueued ahead of it is uncommitted, so the GPU starts on the first held part
++	// only when all of them have reached Metal. Committed first to last, the first can be on
++	// the GPU before the next arrives, and frames drawn that way came out damaged.
++	// Use a copy, because the completion callback may destroy this instance once the first
++	// held part is committed.
++	MVKSmallVector<id<MTLCommandBuffer>, 8> heldMTLCmdBuffs(_heldMTLCommandBuffers);
++	_heldMTLCommandBuffers.clear();
+ 	[mtlCmdBuff commit];
+ 	[mtlCmdBuff release];		// retained
++	for (size_t i = heldMTLCmdBuffs.size(); i > 0; i--) {
++		[heldMTLCmdBuffs[i - 1] commit];
++		[heldMTLCmdBuffs[i - 1] release];		// retained
++	}
+ 
+ 	// If we need to signal completion, but an error occurred and the MTLCommandBuffer
+ 	// was not created, call the finish() function directly.
+@@ -685,12 +708,14 @@ static uint32_t mvkCommitAfterRenderPasses() {
+ 	// holds enough render passes, it is committed and the next command buffer begins another
+ 	// MTLCommandBuffer, as it does after a prefilled one. The GPU then starts on the first part
+ 	// while the rest is encoded, and no MTLCommandBuffer grows into a long run of render passes
+-	// that each depend on the one before.
++	// that each depend on the one before. A command buffer that left parts of itself held is
++	// committed with them, whatever its last part holds.
+ 	uint32_t commitAfter = mvkCommitAfterRenderPasses();
+ 	size_t cbCnt = _cmdBuffers.size();
+ 	for (size_t i = 0; i < cbCnt; i++) {
+ 		_cmdBuffers[i].commandBuffer->submit(this, &_encodingContext);
+-		if (commitAfter && i + 1 < cbCnt && _activeMTLCommandBuffer && _encodingContext.mtlRenderPassCount >= commitAfter) {
++		if (commitAfter && i + 1 < cbCnt && _activeMTLCommandBuffer &&
++			(_encodingContext.mtlRenderPassCount >= commitAfter || !_heldMTLCommandBuffers.empty())) {
+ 			commitActiveMTLCommandBuffer();
+ 		}
+ 	}
